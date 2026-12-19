@@ -419,6 +419,10 @@ const QUOTA_TOKEN_PROVIDERS = Object.freeze({
   agy: ["google-agy-acp", "google-agy", "antigravity"],
   deepseek: ["deepseek"],
 })
+const QUOTA_CAP_VERSION = 2
+const QUOTA_CAP_MIN_PCT = 5
+const QUOTA_CAP_HISTORY_LIMIT = 5
+const QUOTA_WINDOW_MATCH_MS = 60 * 60 * 1000
 
 function roundQuotaTokens(value) {
   const abs = Math.abs(value)
@@ -433,19 +437,96 @@ function roundQuotaTokens(value) {
   return Math.max(1, Math.round(value / step) * step)
 }
 
-function estimateQuotaTokens(localUsed, usedPct) {
+function formatPctForTip(pct) {
+  const n = finiteOrNull(pct)
+  if (n == null) return "0"
+  const rounded = Math.round(n * 100) / 100
+  return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(2).replace(/0$/, "")
+}
+
+function quotaPctNote(usedPct) {
+  const used = clamp(finiteOrNull(usedPct) || 0, 0, 100)
+  const leftRounded = Math.round(clamp(100 - used, 0, 100))
+  const exactLeft = 100 - used
+  const exactUsedText = `${formatPctForTip(used)}% used`
+  return Math.abs(exactLeft - leftRounded) >= 0.005
+    ? `${exactUsedText} (display rounds to ${leftRounded}% left)`
+    : exactUsedText
+}
+
+function computeQuotaCap(entry) {
+  if (!entry || entry.v !== QUOTA_CAP_VERSION) return null
+  const samples = []
+  if (Array.isArray(entry.history)) {
+    for (const s of entry.history) {
+      if (s && s.total > 0 && s.pct >= QUOTA_CAP_MIN_PCT) samples.push(s)
+    }
+  }
+  if (entry.current && entry.current.total > 0 && entry.current.pct >= QUOTA_CAP_MIN_PCT) {
+    samples.push(entry.current)
+  }
+  if (samples.length === 0) return null
+  if (samples.length <= 2) {
+    const best = samples.reduce((a, b) => (b.pct > a.pct ? b : a), samples[0])
+    return { total: roundQuotaTokens(best.total), maxPct: best.pct, samples: samples.length, method: "best" }
+  }
+  const sorted = samples.map((s) => s.total).sort((a, b) => a - b)
+  const mid = Math.floor(sorted.length / 2)
+  const median = sorted.length % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2
+  const maxPct = Math.max(...samples.map((s) => s.pct))
+  return { total: roundQuotaTokens(median), maxPct, samples: samples.length, method: "median" }
+}
+
+function quotaTotalSubText(uncachedUsed, totalUsed, uncachedMax) {
+  const used = finiteOrNull(uncachedUsed)
+  const total = finiteOrNull(totalUsed)
+  const max = finiteOrNull(uncachedMax)
+  if (used == null || used <= 0 || total == null || total <= used || max == null || max <= 0) return null
+  const estTotalMax = Math.max(roundQuotaTokens(max * (total / used)), total)
+  const estTotalLeft = Math.max(0, estTotalMax - total)
+  return `~${exact(estTotalLeft)} / ~${exact(estTotalMax)} total left`
+}
+
+function estimateQuotaTokens(localUsed, usedPct, localTotal) {
   const used = finiteOrNull(localUsed)
   const pct = finiteOrNull(usedPct)
   if (used == null || used <= 0 || pct == null || pct < 1) return null
   const usedClamped = clamp(pct, 0, 100)
   const rawTotal = used / (usedClamped / 100)
   if (!Number.isFinite(rawTotal) || rawTotal <= 0) return null
+  const unroundedTotal = Math.max(Math.round(rawTotal), used)
   const total = Math.max(roundQuotaTokens(rawTotal), used)
+  const remaining = Math.max(0, total - used)
+  const totalUsed = finiteOrNull(localTotal)
+  const tokenSubText = quotaTotalSubText(used, totalUsed, total)
+  const usageNote = totalUsed != null && totalUsed > used
+    ? `${exact(used)} uncached · ${exact(totalUsed)} total incl. cache`
+    : `${exact(used)} uncached`
+  const ratioNote = tokenSubText ? " Total left is scaled by your current cache ratio." : ""
   return {
-    tokenText: `~${exact(used)} / ~${exact(total)} tokens`,
-    tokenHelp: `Estimated token quota: ${exact(used)} locally counted tokens in this window and ${Math.round(usedClamped * 10) / 10}% used.\nLocal usage only; other devices and web chats are not included.`,
+    tokenText: `~${exact(remaining)} / ~${exact(total)} uncached left`,
+    tokenSubText,
+    tokenHelp: `Provisional estimate: ~${exact(remaining)} left of ~${exact(total)} uncached max (${quotaPctNote(usedClamped)}).${ratioNote}\nWindow usage: ${usageNote}.\nLocal usage only; other devices and web chats are not included.`,
     estimatedTotal: total,
+    rawTotal: unroundedTotal,
   }
+}
+
+function agyGroupFamily(group) {
+  const text = `${(group && group.id) || ""} ${(group && group.name) || ""}`.toLowerCase()
+  if (text.includes("claude") || text.includes("anthropic")) return "claude"
+  if (text.includes("gemini")) return "gemini"
+  if (text.includes("openai") || text.includes("codex") || /\bgpt\b/.test(text)) return "openai"
+  return null
+}
+
+function modelMatchesFamily(model, family) {
+  if (!family) return true
+  const text = `${(model && model.id) || ""} ${(model && model.modelID) || ""} ${(model && model.name) || ""}`.toLowerCase()
+  if (family === "claude") return text.includes("claude") || text.includes("anthropic")
+  if (family === "gemini") return text.includes("gemini")
+  if (family === "openai") return text.includes("openai") || text.includes("codex") || /\bgpt\b/.test(text) || /\bo[134](-|\b)/.test(text)
+  return true
 }
 
 function quotaProviderIdsForKind(kind) {
@@ -459,10 +540,10 @@ function quotaProviderIdsForKind(kind) {
 
 function collectQuotaWindows(limitsData, codex, agy, now, custom) {
   const jobs = []
-  const add = (key, providerIds, resetsAt, durationMs) => {
+  const add = (key, providerIds, resetsAt, durationMs, modelFilter = null) => {
     const end = parseResetMs(resetsAt)
     if (!providerIds || providerIds.length === 0 || end == null || !durationMs || end <= now) return
-    jobs.push({ key, providerIds, resetsAt: end, durationMs })
+    jobs.push({ key, providerIds, resetsAt: end, durationMs, modelFilter })
   }
   const go = limitsData && limitsData.go
   if (go) {
@@ -486,11 +567,14 @@ function collectQuotaWindows(limitsData, codex, agy, now, custom) {
     const dur = w.windowMinutes > 0 ? w.windowMinutes * 60 * 1000 : windowDurationMs(w.windowKey)
     add(`codex-${w.id}`, QUOTA_TOKEN_PROVIDERS.codex, w.resetsAt, dur)
   }
-  for (let gi = 0; gi < ((agy && agy.groups) || []).length; gi += 1) {
-    const group = agy.groups[gi]
+  const agyGroups = (agy && agy.groups) || []
+  for (let gi = 0; gi < agyGroups.length; gi += 1) {
+    const group = agyGroups[gi]
+    const family = agyGroups.length > 1 ? agyGroupFamily(group) : null
+    const filter = family ? (m) => modelMatchesFamily(m, family) : null
     for (const b of (group && group.buckets) || []) {
       if (!b || !b.id) continue
-      add(`agy-${gi}-${b.id}`, QUOTA_TOKEN_PROVIDERS.agy, b.resetsAt, windowDurationMs(b.windowKey))
+      add(`agy-${gi}-${b.id}`, QUOTA_TOKEN_PROVIDERS.agy, b.resetsAt, windowDurationMs(b.windowKey), filter)
     }
   }
   const accounts = custom && custom.status === "ready" && Array.isArray(custom.accounts) ? custom.accounts : []
@@ -506,29 +590,52 @@ function collectQuotaWindows(limitsData, codex, agy, now, custom) {
   return jobs
 }
 
-function localProviderUsage(statsRes, providerIds) {
+function localProviderUsage(statsRes, providerIds, modelFilter) {
   const data = statsRes && statsRes.json && statsRes.json.data
   if (!data || !Array.isArray(data.models)) return null
   let tokens = 0
+  let uncachedTokens = 0
   let cost = 0
+  let pricedTokens = 0
+  let pricedUncachedTokens = 0
+  let pricedCost = 0
   for (const entry of data.models) {
-    const pid = String((entry && entry.model && entry.model.providerID) || "")
+    const m = (entry && entry.model) || {}
+    const pid = String(m.providerID || "")
     if (!providerIds.includes(pid)) continue
-    tokens += withTotal(readUsage(entry)).total
-    cost += finiteOrNull(entry && entry.cost) ?? 0
+    if (typeof modelFilter === "function" && !modelFilter(m)) continue
+    const u = withTotal(readUsage(entry))
+    const entryUncached = u.input + u.output + u.reasoning + u.cacheWrite
+    const entryCost = finiteOrNull(entry && entry.cost) ?? 0
+    tokens += u.total
+    uncachedTokens += entryUncached
+    cost += entryCost
+    if (entryCost > 0) {
+      pricedTokens += u.total
+      pricedUncachedTokens += entryUncached
+      pricedCost += entryCost
+    }
   }
-  return { tokens, cost }
+  return { tokens, uncachedTokens, cost, pricedTokens, pricedUncachedTokens, pricedCost }
 }
 
-function localTokensByProviderIds(statsRes, providerIds) {
-  const usage = localProviderUsage(statsRes, providerIds)
-  return usage ? usage.tokens : null
+function localTokensByProviderIds(statsRes, providerIds, modelFilter) {
+  const usage = localProviderUsage(statsRes, providerIds, modelFilter)
+  return usage ? { uncached: usage.uncachedTokens, total: usage.tokens } : null
 }
 
 function estimateDeepSeekTokensLeft(balance, usage) {
   const bal = finiteOrNull(balance)
-  const tokens = finiteOrNull(usage && usage.tokens)
-  const cost = finiteOrNull(usage && usage.cost)
+  const tokens = finiteOrNull(usage && usage.pricedUncachedTokens)
+  const cost = finiteOrNull(usage && usage.pricedCost)
+  if (bal == null || tokens == null || tokens <= 0 || cost == null || cost <= 0) return null
+  return Math.max(0, roundQuotaTokens((bal * tokens) / cost))
+}
+
+function estimateDeepSeekTotalTokensLeft(balance, usage) {
+  const bal = finiteOrNull(balance)
+  const tokens = finiteOrNull(usage && usage.pricedTokens)
+  const cost = finiteOrNull(usage && usage.pricedCost)
   if (bal == null || tokens == null || tokens <= 0 || cost == null || cost <= 0) return null
   return Math.max(0, roundQuotaTokens((bal * tokens) / cost))
 }
@@ -784,7 +891,7 @@ function parseCustomQuota(json) {
         id: String((w && w.id) || `window-${wi}`),
         windowKey: String((w && (w.kind || w.label)) || ""),
         label: String((w && w.label) || windowLabel(w && w.kind, "Window")).slice(0, 48),
-        usedPct: Math.round(usedPct),
+        usedPct,
         remainingPct: Math.round(clamp(100 - usedPct, 0, 100)),
         resetsAt: (w && w.resetsAt) || null,
       }
@@ -1089,10 +1196,16 @@ function quotaCard(key, label, remainPct, windowKey, resetsAt, options) {
     ? `Vertical marker: ${Math.round(pacePct)}% of window time remaining`
     : null
   const tokenText = opts.tokenText || null
+  const tokenSubText = opts.tokenSubText || null
   const tokenHelp = opts.tokenHelp || null
   const combinedHelp = [opts.help, tokenHelp, paceTip].filter(Boolean).join("\n") || undefined
   const tokenNode = tokenText
-    ? ui.text(tokenText, { size: 10, color: "text-muted", mono: true, tabular: true, noWrap: true, truncate: true })
+    ? tokenSubText
+      ? ui.col({ w: "full", gap: 2 }, [
+          ui.text(tokenText, { size: 10, color: "text-muted", mono: true, tabular: true, noWrap: true, truncate: true }),
+          ui.text(tokenSubText, { size: 10, color: "text-faint", mono: true, tabular: true, noWrap: true, truncate: true }),
+        ])
+      : ui.text(tokenText, { size: 10, color: "text-muted", mono: true, tabular: true, noWrap: true, truncate: true })
     : null
 
   if (stacked) {
@@ -1411,6 +1524,21 @@ module.exports = plugin.defineWindow((ctx) => {
       return {}
     }
   }
+  function normalizeCapSample(sample) {
+    if (!sample || typeof sample !== "object" || Array.isArray(sample)) return null
+    const total = finiteOrNull(sample.total)
+    const pct = finiteOrNull(sample.pct)
+    const r = parseResetMs(sample.r)
+    if (total == null || total <= 0 || pct == null || pct < QUOTA_CAP_MIN_PCT) return null
+    return { r, total, pct: clamp(pct, 0, 100) }
+  }
+
+  function sameQuotaWindow(a, b) {
+    if (a == null && b == null) return true
+    if (a == null || b == null) return false
+    return Math.abs(a - b) <= QUOTA_WINDOW_MATCH_MS
+  }
+
   function readQuotaTokenCaps() {
     const raw = String(quotaTokenCapsStore ? quotaTokenCapsStore.Get() || "{}" : quotaTokenCapsFallback)
     try {
@@ -1419,14 +1547,13 @@ module.exports = plugin.defineWindow((ctx) => {
       const out = {}
       for (const [k, entry] of Object.entries(parsed)) {
         const key = String(k).slice(0, 160)
-        if (entry && typeof entry === "object" && !Array.isArray(entry)) {
-          const total = finiteOrNull(entry.v)
-          const confidence = finiteOrNull(entry.c)
-          if (total != null && total > 0) out[key] = { v: total, c: confidence != null ? clamp(confidence, 0, 100) : 0 }
-        } else {
-          const legacy = finiteOrNull(entry)
-          if (legacy != null && legacy > 0) out[key] = { v: legacy, c: 0 }
-        }
+        // Ignore legacy unversioned entries calibrated with raw cacheRead-inclusive totals.
+        if (!entry || typeof entry !== "object" || Array.isArray(entry) || entry.v !== QUOTA_CAP_VERSION) continue
+        const current = normalizeCapSample(entry.current)
+        const history = Array.isArray(entry.history)
+          ? entry.history.map(normalizeCapSample).filter(Boolean).slice(-QUOTA_CAP_HISTORY_LIMIT)
+          : []
+        if (current || history.length > 0) out[key] = { v: QUOTA_CAP_VERSION, current, history }
       }
       return out
     } catch {
@@ -1434,46 +1561,81 @@ module.exports = plugin.defineWindow((ctx) => {
     }
   }
 
-  function saveQuotaTokenCap(capKey, total, usedPct) {
+  function saveQuotaTokenCap(capKey, total, usedPct, resetsAt) {
     if (!capKey || !Number.isFinite(total) || total <= 0) return
     const pct = clamp(finiteOrNull(usedPct) || 0, 0, 100)
+    if (pct < QUOTA_CAP_MIN_PCT) return
+    const resetsMs = parseResetMs(resetsAt)
     const caps = readQuotaTokenCaps()
-    const previous = caps[capKey]
-    // Keep the reading from the window that was used most heavily: higher
-    // used percentages have less rounding error, so the estimate improves over time.
-    if (previous && pct + 0.001 < previous.c) return
-    if (previous && previous.v === total && previous.c === pct) return
-    caps[capKey] = { v: total, c: pct }
+    const previous = caps[capKey] || { v: QUOTA_CAP_VERSION, current: null, history: [] }
+    let history = Array.isArray(previous.history) ? [...previous.history] : []
+    let current = previous.current
+
+    if (current && sameQuotaWindow(current.r, resetsMs)) {
+      if (pct + 0.001 < current.pct) return
+      if (current.total === total && Math.abs(current.pct - pct) < 0.01) return
+      current = { r: resetsMs, total, pct }
+    } else {
+      if (current) {
+        const matchIdx = history.findIndex((s) => sameQuotaWindow(s.r, current.r))
+        if (matchIdx >= 0) {
+          if (current.pct >= history[matchIdx].pct) history[matchIdx] = current
+        } else {
+          history.push(current)
+        }
+        history = history.slice(-QUOTA_CAP_HISTORY_LIMIT)
+      }
+      current = { r: resetsMs, total, pct }
+    }
+
+    delete caps[capKey]
+    caps[capKey] = { v: QUOTA_CAP_VERSION, current, history }
     const bounded = Object.fromEntries(Object.entries(caps).slice(-64))
     const raw = JSON.stringify(bounded)
     if (quotaTokenCapsStore) quotaTokenCapsStore.Set(raw)
     else quotaTokenCapsFallback = raw
   }
 
-  function quotaTokenOptionsFor(capKey, localUsed, usedPct) {
-    const used = finiteOrNull(localUsed)
+  function quotaTokenOptionsFor(capKey, localUsage, usedPct, resetsAt) {
+    const isObj = localUsage && typeof localUsage === "object"
+    const used = finiteOrNull(isObj ? localUsage.uncached : localUsage)
+    const totalUsed = finiteOrNull(isObj ? localUsage.total : null)
     const pct = finiteOrNull(usedPct)
     if (used == null) {
       return {
         tokenText: "Calculating tokens...",
-        tokenHelp: "Waiting for local token usage and the provider percentage to calculate the estimated maximum.\nLocal usage only; other devices and web chats are not included.",
+        tokenHelp: "Waiting for local uncached token usage (excludes cache reads) and the provider percentage to calculate the estimated maximum.\nLocal usage only; other devices and web chats are not included.",
       }
     }
-    const estimate = estimateQuotaTokens(used, pct)
-    if (estimate) {
-      saveQuotaTokenCap(capKey, estimate.estimatedTotal, pct)
-      return { tokenText: estimate.tokenText, tokenHelp: estimate.tokenHelp }
-    }
-    const cap = readQuotaTokenCaps()[capKey]
+    const estimate = estimateQuotaTokens(used, pct, totalUsed)
+    if (estimate) saveQuotaTokenCap(capKey, estimate.rawTotal, pct, resetsAt)
+    const cap = computeQuotaCap(readQuotaTokenCaps()[capKey])
     if (cap != null) {
+      const displayMax = Math.max(cap.total, used)
+      const remaining = Math.max(0, displayMax - used)
+      const tokenSubText = quotaTotalSubText(used, totalUsed, displayMax)
+      const basis = cap.method === "median"
+        ? `median of ${cap.samples} windows`
+        : `best local reading (${formatPctForTip(cap.maxPct)}% used)`
+      const currentNote = pct != null && pct > 0
+        ? ` (${quotaPctNote(pct)})`
+        : ""
+      const usageNote = totalUsed != null && totalUsed > used
+        ? `${exact(used)} uncached · ${exact(totalUsed)} total incl. cache`
+        : `${exact(used)} uncached`
+      const ratioNote = tokenSubText ? " Total left is scaled by your current cache ratio." : ""
       return {
-        tokenText: `~${exact(used)} / ~${exact(cap.v)} tokens`,
-        tokenHelp: `Estimated token maximum from the best local calibration so far (${Math.round(cap.c * 10) / 10}% used reading).\nLocal usage only; other devices and web chats are not included.`,
+        tokenText: `~${exact(remaining)} / ~${exact(displayMax)} uncached left`,
+        tokenSubText,
+        tokenHelp: `Estimated remaining from ${basis}${currentNote}: ~${exact(remaining)} left of ~${exact(displayMax)} uncached max.${ratioNote}\nWindow usage: ${usageNote}.\nLocal usage only; other devices and web chats are not included.`,
       }
+    }
+    if (estimate) {
+      return { tokenText: estimate.tokenText, tokenSubText: estimate.tokenSubText, tokenHelp: estimate.tokenHelp }
     }
     return {
       tokenText: "Calculating tokens...",
-      tokenHelp: `Token counts appear once local usage and a provider percentage above 0% are recorded for this window.\nLocal usage only; other devices and web chats are not included.`,
+      tokenHelp: `Token counts appear once local uncached usage (excludes cache reads) and a provider percentage of at least 1% are recorded for this window.\nLocal usage only; other devices and web chats are not included.`,
     }
   }
 
@@ -2184,7 +2346,7 @@ module.exports = plugin.defineWindow((ctx) => {
         if (usedPct == null) continue
         cards.push(quotaCard(id, label, clamp(100 - usedPct, 0, 100), winKey, meter.resetsAt, {
           kind: "opencode", isDark, stacked, limited: Boolean(meter.limited),
-          ...quotaTokenOptionsFor(`opencode:${winKey}`, tokenUsage && tokenUsage[id], usedPct),
+          ...quotaTokenOptionsFor(`opencode:${winKey}`, tokenUsage && tokenUsage[id], usedPct, meter.resetsAt),
         }))
       }
     }
@@ -2218,7 +2380,7 @@ module.exports = plugin.defineWindow((ctx) => {
         subLabel: `/ ${moneyExact(limit)}`,
         leftWidth: 124,
         help: helpLines,
-        ...quotaTokenOptionsFor(`budget:${b.id}`, tokenUsage && tokenUsage[`budget-${b.id}`], limit > 0 ? (spent / limit) * 100 : 0),
+        ...quotaTokenOptionsFor(`budget:${b.id}`, tokenUsage && tokenUsage[`budget-${b.id}`], limit > 0 ? (spent / limit) * 100 : 0, b.resetsAt),
       }))
     }
 
@@ -2269,7 +2431,7 @@ module.exports = plugin.defineWindow((ctx) => {
         windowMinutes: w.windowMinutes,
         limited: w.remainingPct <= 0,
         help: snapshotHelp,
-        ...quotaTokenOptionsFor(`codex:${w.windowKey || w.windowMinutes || w.id}`, tokenUsage && tokenUsage[`codex-${w.id}`], w.usedPct != null ? w.usedPct : 100 - w.remainingPct),
+        ...quotaTokenOptionsFor(`codex${codex.plan ? `:${codex.plan.toLowerCase()}` : ""}:${w.windowKey || w.windowMinutes || w.id}`, tokenUsage && tokenUsage[`codex-${w.id}`], w.usedPct != null ? w.usedPct : 100 - w.remainingPct, w.resetsAt),
       })
     })
 
@@ -2304,7 +2466,7 @@ module.exports = plugin.defineWindow((ctx) => {
             stacked,
             limited: b.remainingPct <= 0,
             help: b.description || undefined,
-            ...quotaTokenOptionsFor(`agy:${b.windowKey || b.id}`, tokenUsage && tokenUsage[`agy-${gi}-${b.id}`], b.usedPct != null ? b.usedPct : 100 - b.remainingPct),
+            ...quotaTokenOptionsFor(`agy:${g.id || gi}:${b.windowKey || b.id}`, tokenUsage && tokenUsage[`agy-${gi}-${b.id}`], b.usedPct != null ? b.usedPct : 100 - b.remainingPct, b.resetsAt),
           }),
         )
       }
@@ -2369,13 +2531,16 @@ module.exports = plugin.defineWindow((ctx) => {
         dsAccent,
       ),
       ...ds.balances.map((b, i) => {
-        const left = String(b.currency || "").toUpperCase() === "USD"
-          ? estimateDeepSeekTokensLeft(b.total, deepseekLocalUsage)
+        const isUsd = String(b.currency || "").toUpperCase() === "USD"
+        const left = isUsd ? estimateDeepSeekTokensLeft(b.total, deepseekLocalUsage) : null
+        const totalLeft = isUsd ? estimateDeepSeekTotalTokensLeft(b.total, deepseekLocalUsage) : null
+        const tokenText = left != null ? `~${exact(left)} uncached left` : "Calculating tokens..."
+        const tokenSubText = left != null && totalLeft != null && totalLeft > left
+          ? `~${exact(totalLeft)} total left`
           : null
-        const tokenText = left != null ? `~${exact(left)} tokens left` : "Calculating tokens..."
         const tokenHelp = left != null
-          ? `Estimated tokens left from wallet balance using your local average DeepSeek rate (${moneyExact(deepseekLocalUsage.cost)} for ${exact(deepseekLocalUsage.tokens)} locally recorded tokens). Actual tokens vary by model, cache hits, and peak/off-peak pricing.`
-          : "Waiting for local DeepSeek usage and cost data to estimate tokens left from your wallet balance."
+          ? `Estimated tokens left from wallet balance using your local priced DeepSeek rate (${moneyExact(deepseekLocalUsage.pricedCost)} for ${exact(deepseekLocalUsage.pricedUncachedTokens)} uncached · ${exact(deepseekLocalUsage.pricedTokens)} total incl. cache; excludes $0/unpriced rows). Actual usage varies by model, cache hits, and peak/off-peak pricing.`
+          : "Waiting for priced local DeepSeek usage and cost data to estimate tokens left from your wallet balance."
         return cardCol(
           `ds-bal-${i}`,
           [
@@ -2401,8 +2566,11 @@ module.exports = plugin.defineWindow((ctx) => {
                   : null,
               ]),
             ]),
-            ui.row({ w: "full", help: tokenHelp }, [
+            ui.col({ w: "full", gap: 2, help: tokenHelp }, [
               ui.text(tokenText, { size: 10, color: "text-muted", mono: true, tabular: true, noWrap: true, truncate: true }),
+              tokenSubText
+                ? ui.text(tokenSubText, { size: 10, color: "text-faint", mono: true, tabular: true, noWrap: true, truncate: true })
+                : null,
             ]),
           ],
           { px: 12, py: 10, gap: 8 },
@@ -2459,7 +2627,7 @@ module.exports = plugin.defineWindow((ctx) => {
             isDark,
             stacked,
             limited: w.usedPct >= 100,
-            ...quotaTokenOptionsFor(`custom:${acc.id}:${w.windowKey || w.id}`, tokenUsage && tokenUsage[`cw-${acc.id}-${w.id}`], w.usedPct),
+            ...quotaTokenOptionsFor(`custom:${acc.id}:${w.windowKey || w.id}`, tokenUsage && tokenUsage[`cw-${acc.id}-${w.id}`], w.usedPct, w.resetsAt),
           }),
         ),
       ])
@@ -3293,7 +3461,8 @@ module.exports = plugin.defineWindow((ctx) => {
       if (activeTab === "limits") {
         const cachedWindows = new Map()
         for (const job of collectQuotaWindows(limitsData, external.codex, external.agy, now, external.custom)) {
-          const from = Math.max(0, Math.floor(job.resetsAt - job.durationMs))
+          const rawFrom = Math.max(0, Math.floor(job.resetsAt - job.durationMs))
+          const from = Math.floor(rawFrom / 60000) * 60000
           if (!from) continue
           const cacheKey = `${job.providerIds.join(",")}:${from}`
           let entry = cachedWindows.get(cacheKey)
@@ -3303,7 +3472,7 @@ module.exports = plugin.defineWindow((ctx) => {
             cachedWindows.set(cacheKey, entry)
             localWindowResources.push(res)
           }
-          const used = localTokensByProviderIds(entry.res, entry.providerIds)
+          const used = localTokensByProviderIds(entry.res, entry.providerIds, job.modelFilter)
           if (used != null) localTokenUsage[job.key] = used
         }
       }
@@ -3337,8 +3506,8 @@ module.exports = plugin.defineWindow((ctx) => {
         statsRes ? statsRes.generation : 0,
         statsRes && statsRes.error ? statsRes.error : "",
         ...localWindowResources.map((res) => `${res ? res.generation : 0}:${res && res.error ? res.error : ""}`),
-        Object.entries(localTokenUsage).map(([key, value]) => `${key}=${value}`).join(","),
-        deepseekLocalUsage ? `ds=${deepseekLocalUsage.tokens}:${deepseekLocalUsage.cost}` : "",
+        Object.entries(localTokenUsage).map(([key, value]) => `${key}=${value.uncached}:${value.total}`).join(","),
+        deepseekLocalUsage ? `ds=${deepseekLocalUsage.pricedUncachedTokens}:${deepseekLocalUsage.pricedTokens}:${deepseekLocalUsage.pricedCost}` : "",
         JSON.stringify(readQuotaTokenCaps()),
         usage ? `${usage.total}:${usage.cost}` : "0:0",
       ].join(":")
