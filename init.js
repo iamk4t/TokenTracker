@@ -6,7 +6,7 @@ const {
 } = require("./quota-config")
 
 const PANEL_ID = "usage"
-const PLUGIN_VERSION = "1.2.6"
+const PLUGIN_VERSION = "1.2.7"
 const STREAM_THROTTLE_MS = 150
 const MAX_CACHED_SESSIONS = 64
 const ACTIVE_TAB_STORE = "activeTab"
@@ -1311,6 +1311,7 @@ module.exports = plugin.defineWindow((ctx) => {
   let autoRefreshTimer = null
   let disposed = false
   let lastKnownSessionID = ""
+  let refreshDeferred = false
 
   function setBounded(map, key, value, maxSize) {
     if (map.has(key)) map.delete(key)
@@ -1657,6 +1658,7 @@ module.exports = plugin.defineWindow((ctx) => {
       const panelVisible = !Layout || typeof Layout.PanelState !== "function" || !lastKnownSessionID
         || Layout.PanelState(PANEL_ID, lastKnownSessionID) === "visible"
       if (panelVisible) refreshAll(false)
+      else refreshDeferred = true
       scheduleAutoRefresh()
     })
   }
@@ -3247,6 +3249,10 @@ module.exports = plugin.defineWindow((ctx) => {
     order: 60,
     render: (view, props) => {
       ensureExternalLoaded()
+      if (refreshDeferred) {
+        refreshDeferred = false
+        Promise.resolve().then(() => refreshAll(false)).catch(() => {})
+      }
 
       const sessionID = props && props.sessionId ? props.sessionId : ""
       if (sessionID) lastKnownSessionID = sessionID
