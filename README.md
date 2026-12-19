@@ -21,7 +21,7 @@ An OpenCode Rune Desktop plugin (GUI contract `1.22`) for session tokens, contex
 - **Header pill (`session.header`)** — live session total (and cost when reported); click to toggle the side panel.
 - **Per-message footer (`session.message.footer`)** — compact live token count under each reply with full breakdown tooltip.
 - **Side panel (4 tabs):**
-  - **Limits** — live quota windows and wallet balances across supported sources:
+  - **Limits** — live quota windows and wallet balances across supported sources. Session/Weekly quota cards also show an estimated token counter (`local used / estimated max · estimated left`) calculated from locally recorded token usage and the provider percentage. Provider APIs expose percentages rather than exact token caps, so this is local-only and shown with `~`; it does not include ChatGPT web or other devices.
     - **OpenCode Go & Console budgets** *(built-in, `/api/experimental/usage/limits`)*
     - **ChatGPT · Codex** *(reads live account limits through the Codex CLI, with local session snapshots as a fallback)*
     - **Antigravity** *(runs local `agy usage --json` if installed)*
@@ -50,14 +50,14 @@ Windows Rune Desktop is the primary target. The macOS and Linux code paths are i
 Requires OpenCode `2.6.4` or newer. Install from GitHub with the OpenCode CLI:
 
 ```sh
-opencode plugin add "github:iamk4t/opencode-token-tracker#v1.1.1"
+opencode plugin add "github:iamk4t/opencode-token-tracker#v1.2.0"
 ```
 
 Or add this entry to `plugins` in your global `opencode.jsonc`:
 
 ```jsonc
 {
-  "plugins": ["github:iamk4t/opencode-token-tracker#v1.1.1"]
+  "plugins": ["github:iamk4t/opencode-token-tracker#v1.2.0"]
 }
 ```
 
@@ -65,7 +65,7 @@ Reload the plugin or reopen OpenCode Desktop and approve the requested capabilit
 
 ### Manual install (drag-and-drop folder)
 
-1. Download `token-tracker-v1.1.1.zip` from [GitHub Releases](https://github.com/iamk4t/opencode-token-tracker/releases/latest).
+1. Download `token-tracker-v1.2.0.zip` from [GitHub Releases](https://github.com/iamk4t/opencode-token-tracker/releases/latest).
 2. Extract it. The ZIP contains a `token-tracker/` folder.
 3. Drag that folder into the Rune Desktop Stable plugins folder:
    - **Windows:** `%APPDATA%\rune-opencode.stable\plugins\`

@@ -6,7 +6,7 @@ const {
 } = require("./quota-config")
 
 const PANEL_ID = "usage"
-const PLUGIN_VERSION = "1.1.1"
+const PLUGIN_VERSION = "1.2.0"
 const STREAM_THROTTLE_MS = 150
 const MAX_CACHED_SESSIONS = 64
 const ACTIVE_TAB_STORE = "activeTab"
@@ -395,6 +395,84 @@ function paceRemainingPct(resetsAt, windowKey, windowMinutes) {
   return clamp((left / dur) * 100, 1, 99)
 }
 
+const QUOTA_TOKEN_PROVIDERS = Object.freeze({
+  codex: ["openai", "codex"],
+  opencode: ["opencode"],
+  agy: ["google-agy-acp", "google-agy", "antigravity"],
+})
+
+function roundQuotaTokens(value) {
+  const abs = Math.abs(value)
+  if (!Number.isFinite(value) || abs <= 0) return 0
+  let step = 1
+  if (abs >= 100000000) step = 1000000
+  else if (abs >= 10000000) step = 100000
+  else if (abs >= 1000000) step = 10000
+  else if (abs >= 100000) step = 1000
+  else if (abs >= 10000) step = 100
+  else if (abs >= 1000) step = 10
+  return Math.max(1, Math.round(value / step) * step)
+}
+
+function estimateQuotaTokens(localUsed, usedPct) {
+  const used = finiteOrNull(localUsed)
+  const pct = finiteOrNull(usedPct)
+  if (used == null || used <= 0 || pct == null || pct < 1) return null
+  const usedClamped = clamp(pct, 0, 100)
+  const rawTotal = used / (usedClamped / 100)
+  if (!Number.isFinite(rawTotal) || rawTotal <= 0) return null
+  const total = Math.max(roundQuotaTokens(rawTotal), used)
+  const left = Math.max(0, total - used)
+  return {
+    tokenText: `~${exact(used)} / ~${exact(total)} tokens · ~${exact(left)} left`,
+    tokenHelp: `Estimated token quota: ${exact(used)} locally counted tokens in this window and ${Math.round(usedClamped * 10) / 10}% used.\nLocal usage only; other devices and web chats are not included.`,
+  }
+}
+
+function quotaTokenOptions(localUsed, usedPct) {
+  const estimate = estimateQuotaTokens(localUsed, usedPct)
+  return estimate ? { tokenText: estimate.tokenText, tokenHelp: estimate.tokenHelp } : {}
+}
+
+function collectQuotaWindows(limitsData, codex, agy, now) {
+  const jobs = []
+  const add = (key, providerIds, resetsAt, durationMs) => {
+    const end = parseResetMs(resetsAt)
+    if (end == null || !durationMs || end <= now) return
+    jobs.push({ key, providerIds, resetsAt: end, durationMs })
+  }
+  const go = limitsData && limitsData.go
+  if (go) {
+    add("go-rolling", QUOTA_TOKEN_PROVIDERS.opencode, go.rolling && go.rolling.resetsAt, windowDurationMs("5h"))
+    add("go-weekly", QUOTA_TOKEN_PROVIDERS.opencode, go.weekly && go.weekly.resetsAt, windowDurationMs("weekly"))
+    add("go-monthly", QUOTA_TOKEN_PROVIDERS.opencode, go.monthly && go.monthly.resetsAt, windowDurationMs("monthly"))
+  }
+  for (const w of (codex && codex.windows) || []) {
+    if (!w || !w.id) continue
+    const dur = w.windowMinutes > 0 ? w.windowMinutes * 60 * 1000 : windowDurationMs(w.windowKey)
+    add(`codex-${w.id}`, QUOTA_TOKEN_PROVIDERS.codex, w.resetsAt, dur)
+  }
+  for (let gi = 0; gi < ((agy && agy.groups) || []).length; gi += 1) {
+    const group = agy.groups[gi]
+    for (const b of (group && group.buckets) || []) {
+      if (!b || !b.id) continue
+      add(`agy-${gi}-${b.id}`, QUOTA_TOKEN_PROVIDERS.agy, b.resetsAt, windowDurationMs(b.windowKey))
+    }
+  }
+  return jobs
+}
+
+function localTokensByProviderIds(statsRes, providerIds) {
+  const data = statsRes && statsRes.json && statsRes.json.data
+  if (!data || !Array.isArray(data.models)) return null
+  let total = 0
+  for (const entry of data.models) {
+    const pid = String((entry && entry.model && entry.model.providerID) || "")
+    if (providerIds.includes(pid)) total += withTotal(readUsage(entry)).total
+  }
+  return total
+}
+
 function formatSinceDate(ms) {
   const n = finiteOrNull(ms)
   if (n == null || n <= 0) return null
@@ -565,7 +643,7 @@ function parseAgyUsage(stdout) {
           windowKey: String((b && (b.window || b.id || b.name)) || ""),
           label: windowLabel(b && b.window, b && b.name),
           remainingPct: remainPct,
-          usedPct: remainPct != null ? clamp(100 - remainPct, 0, 100) : null,
+          usedPct: rawFrac != null ? clamp((1 - clamp(rawFrac, 0, 1)) * 100, 0, 100) : null,
           resetsAt: (b && b.reset_time) || null,
           description: String((b && b.description) || "").slice(0, 200),
         }
@@ -595,6 +673,7 @@ function parseCodexUsage(stdout, live = false) {
       windowMinutes: mins && mins > 0 ? mins : null,
       label: meta.label,
       remainingPct: Math.round(clamp(100 - usedRaw, 0, 100)),
+      usedPct: clamp(usedRaw, 0, 100),
       resetsAt: parseResetMs(live ? w.resetsAt : w.resets_at),
     })
   }
@@ -948,7 +1027,12 @@ function quotaCard(key, label, remainPct, windowKey, resetsAt, options) {
   const paceTip = pacePct != null
     ? `Vertical marker: ${Math.round(pacePct)}% of window time remaining`
     : null
-  const combinedHelp = [opts.help, paceTip].filter(Boolean).join("\n") || undefined
+  const tokenText = opts.tokenText || null
+  const tokenHelp = opts.tokenHelp || null
+  const combinedHelp = [opts.help, tokenHelp, paceTip].filter(Boolean).join("\n") || undefined
+  const tokenNode = tokenText
+    ? ui.text(tokenText, { size: 10, color: "text-muted", mono: true, tabular: true, noWrap: true, truncate: true })
+    : null
 
   if (stacked) {
     return cardCol(
@@ -980,6 +1064,7 @@ function quotaCard(key, label, remainPct, windowKey, resetsAt, options) {
           dangerAt: dangerLimit,
           height: opts.height || 26,
         }),
+        tokenNode,
       ],
       { px: 12, py: 10, gap: 8, help: combinedHelp },
     )
@@ -987,7 +1072,7 @@ function quotaCard(key, label, remainPct, windowKey, resetsAt, options) {
 
   return ui.frame(
     CARD_FRAME,
-    { key, direction: "row", help: combinedHelp },
+    { key, direction: "col", help: combinedHelp },
     [
       ui.row({ w: "full", px: 12, py: 10, gap: 12, align: "center" }, [
         ui.col({ w: opts.leftWidth || 108, gap: 2, shrink: false }, [
@@ -1015,6 +1100,9 @@ function quotaCard(key, label, remainPct, windowKey, resetsAt, options) {
           }),
         ]),
       ]),
+      tokenNode
+        ? ui.col({ w: "full", px: 12, pb: 8 }, [tokenNode])
+        : null,
     ],
   )
 }
@@ -1946,7 +2034,7 @@ module.exports = plugin.defineWindow((ctx) => {
   }
 
   // ── Limits tab sections (T3 Code-calm: quotas & balances only) ────────────
-  function renderOpenCodeSection(limitsData, isDark, stacked) {
+  function renderOpenCodeSection(limitsData, isDark, stacked, tokenUsage) {
     if (!limitsData) return null
     const cards = []
     if (limitsData.go) {
@@ -1962,6 +2050,7 @@ module.exports = plugin.defineWindow((ctx) => {
         if (usedPct == null) continue
         cards.push(quotaCard(id, label, clamp(100 - usedPct, 0, 100), winKey, meter.resetsAt, {
           kind: "opencode", isDark, stacked, limited: Boolean(meter.limited),
+          ...quotaTokenOptions(tokenUsage && tokenUsage[id], usedPct),
         }))
       }
     }
@@ -2005,7 +2094,7 @@ module.exports = plugin.defineWindow((ctx) => {
     ])
   }
 
-  function renderCodexSection(isDark, stacked, now) {
+  function renderCodexSection(isDark, stacked, now, tokenUsage) {
     const codex = external.codex
     const codexTitle = resolveProviderName("codex", "ChatGPT \u00b7 Codex")
     if (codex.status === "loading" && codex.windows.length === 0) {
@@ -2045,6 +2134,7 @@ module.exports = plugin.defineWindow((ctx) => {
         windowMinutes: w.windowMinutes,
         limited: w.remainingPct <= 0,
         help: snapshotHelp,
+        ...quotaTokenOptions(tokenUsage && tokenUsage[`codex-${w.id}`], w.usedPct != null ? w.usedPct : 100 - w.remainingPct),
       })
     })
 
@@ -2054,7 +2144,7 @@ module.exports = plugin.defineWindow((ctx) => {
     ])
   }
 
-  function renderAgySection(isDark, stacked) {
+  function renderAgySection(isDark, stacked, tokenUsage) {
     const agy = external.agy
     const agyTitle = resolveProviderName("agy", "Antigravity")
     if (agy.status === "loading" && agy.groups.length === 0) {
@@ -2080,6 +2170,7 @@ module.exports = plugin.defineWindow((ctx) => {
             stacked,
             limited: b.remainingPct <= 0,
             help: b.description || undefined,
+            ...quotaTokenOptions(tokenUsage && tokenUsage[`agy-${gi}-${b.id}`], b.usedPct != null ? b.usedPct : 100 - b.remainingPct),
           }),
         )
       }
@@ -3044,6 +3135,26 @@ module.exports = plugin.defineWindow((ctx) => {
       const integrations = integrationRes && integrationRes.json && Array.isArray(integrationRes.json.data) ? integrationRes.json.data : []
       const statsData = statsRes && statsRes.json && statsRes.json.data ? statsRes.json.data : null
 
+      const localWindowResources = []
+      const localTokenUsage = {}
+      if (activeTab === "limits") {
+        const cachedWindows = new Map()
+        for (const job of collectQuotaWindows(limitsData, external.codex, external.agy, now)) {
+          const from = Math.max(0, Math.floor(job.resetsAt - job.durationMs))
+          if (!from) continue
+          const cacheKey = `${job.providerIds.join(",")}:${from}`
+          let entry = cachedWindows.get(cacheKey)
+          if (!entry) {
+            const res = Server.Resource(`/api/experimental/session/stats?tools=none&from=${from}`, resourceVersion)
+            entry = { res, providerIds: job.providerIds }
+            cachedWindows.set(cacheKey, entry)
+            localWindowResources.push(res)
+          }
+          const used = localTokensByProviderIds(entry.res, entry.providerIds)
+          if (used != null) localTokenUsage[job.key] = used
+        }
+      }
+
       const version = [
         sessionID,
         stacked ? 1 : 0,
@@ -3072,6 +3183,8 @@ module.exports = plugin.defineWindow((ctx) => {
         integrationRes ? integrationRes.generation : 0,
         statsRes ? statsRes.generation : 0,
         statsRes && statsRes.error ? statsRes.error : "",
+        ...localWindowResources.map((res) => `${res ? res.generation : 0}:${res && res.error ? res.error : ""}`),
+        Object.entries(localTokenUsage).map(([key, value]) => `${key}=${value}`).join(","),
         usage ? `${usage.total}:${usage.cost}` : "0:0",
       ].join(":")
 
@@ -3085,13 +3198,13 @@ module.exports = plugin.defineWindow((ctx) => {
           const actual = filterActualProviders(providers, integrations)
           const hasDeepSeek = actual.some((p) => String(p.id).toLowerCase().includes("deepseek"))
 
-          const ocSection = renderOpenCodeSection(limitsData, isDark, stacked)
+          const ocSection = renderOpenCodeSection(limitsData, isDark, stacked, localTokenUsage)
           if (ocSection) body.push(ocSection)
 
-          const codexSection = renderCodexSection(isDark, stacked, now)
+          const codexSection = renderCodexSection(isDark, stacked, now, localTokenUsage)
           if (codexSection) body.push(codexSection)
 
-          const agySection = renderAgySection(isDark, stacked)
+          const agySection = renderAgySection(isDark, stacked, localTokenUsage)
           if (agySection) body.push(agySection)
 
           const dsSection = renderDeepSeekSection(view, isDark, hasDeepSeek)
