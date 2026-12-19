@@ -6,7 +6,7 @@ const {
 } = require("./quota-config")
 
 const PANEL_ID = "usage"
-const PLUGIN_VERSION = "1.2.5"
+const PLUGIN_VERSION = "1.2.6"
 const STREAM_THROTTLE_MS = 150
 const MAX_CACHED_SESSIONS = 64
 const ACTIVE_TAB_STORE = "activeTab"
@@ -810,6 +810,7 @@ const CODEX_LIVE_SCRIPT_WIN = [
   "$process.StartInfo.Arguments='app-server'",
   "$process.StartInfo.UseShellExecute=$false",
   "$process.StartInfo.CreateNoWindow=$true",
+  "$process.StartInfo.WindowStyle=[Diagnostics.ProcessWindowStyle]::Hidden",
   "$process.StartInfo.RedirectStandardInput=$true",
   "$process.StartInfo.RedirectStandardOutput=$true",
   "$process.StartInfo.RedirectStandardError=$true",
@@ -1309,6 +1310,7 @@ module.exports = plugin.defineWindow((ctx) => {
   let planLabelsCorrupt = false
   let autoRefreshTimer = null
   let disposed = false
+  let lastKnownSessionID = ""
 
   function setBounded(map, key, value, maxSize) {
     if (map.has(key)) map.delete(key)
@@ -1652,7 +1654,9 @@ module.exports = plugin.defineWindow((ctx) => {
     autoRefreshTimer = task.delay(mins * 60, () => {
       autoRefreshTimer = null
       if (disposed) return
-      refreshAll(false)
+      const panelVisible = !Layout || typeof Layout.PanelState !== "function" || !lastKnownSessionID
+        || Layout.PanelState(PANEL_ID, lastKnownSessionID) === "visible"
+      if (panelVisible) refreshAll(false)
       scheduleAutoRefresh()
     })
   }
@@ -1870,7 +1874,7 @@ module.exports = plugin.defineWindow((ctx) => {
     const runReader = (script) => Process.RunAsync(isWindows
       ? {
           program: "powershell.exe",
-          args: ["-NoProfile", "-NonInteractive", "-Command", script],
+          args: ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", script],
           timeout: 12,
         }
       : { program: "python3", args: ["-c", script], timeout: 12 })
@@ -2626,7 +2630,7 @@ module.exports = plugin.defineWindow((ctx) => {
             ui.row({ key: "opt-refresh", w: "full", justify: "between", align: "center", gap: 8 }, [
               ui.col({ gap: 1, grow: 1, minW: 0 }, [
                 ui.text("Auto-refresh", { size: 12, color: "text-base" }),
-                ui.text("Re-checks external quotas & balances (initial load runs once on open).", CAPTION),
+                ui.text("Re-checks external quotas & balances while the panel is open (initial load runs once on open).", CAPTION),
               ]),
               ui.tabs({
                 value: String(refreshMin),
@@ -3245,6 +3249,7 @@ module.exports = plugin.defineWindow((ctx) => {
       ensureExternalLoaded()
 
       const sessionID = props && props.sessionId ? props.sessionId : ""
+      if (sessionID) lastKnownSessionID = sessionID
       const panelWidth = props && typeof props.width === "number" ? props.width : 390
       const stacked = panelWidth <= 320
       const activeTab = getActiveTab()
