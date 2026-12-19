@@ -12,13 +12,9 @@ An OpenCode Rune Desktop plugin (GUI contract `1.22`) for session tokens, contex
 | --- | --- |
 | ![Stats tab with provider usage totals](docs/screenshots/stats.png) | ![Options tab with keys, display settings, and provider labels](docs/screenshots/options.png) |
 
-**Message footer** — token usage and price below a model message:
-
-<img src="docs/screenshots/message-footer.png" alt="Per-message token usage and price shown below a model message" width="420">
-
-**Header pill** — a separate button next to Rune's usage indicator; click to toggle the Token Tracker panel:
-
-<img src="docs/screenshots/header-pill.png" alt="Token Tracker header pill as a separate button next to Rune's built-in usage indicator" width="416">
+| Message footer | Header pill |
+| --- | --- |
+| ![Per-message token usage and price below a model message](docs/screenshots/message-footer.png) | ![Token Tracker header pill as a separate button next to Rune's built-in usage indicator](docs/screenshots/header-pill.png) |
 
 ## Features
 
