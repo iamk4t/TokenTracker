@@ -41,13 +41,34 @@ Windows Rune Desktop is the primary target. The macOS and Linux code paths are i
 
 ## Installation
 
-Download the `token-tracker-v*.zip` asset from [GitHub Releases](https://github.com/iamk4t/opencode-token-tracker/releases/latest). Extract the ZIP into the Rune Desktop Stable plugin folder so `plugin.toml` is directly inside it:
+### OpenCode plugin install (recommended)
 
-- **Windows:** `%APPDATA%\rune-opencode.stable\plugins\token-tracker\`
-- **macOS:** `~/Library/Application Support/rune-opencode.stable/plugins/token-tracker/`
-- **Linux:** `$XDG_DATA_HOME/rune-opencode.stable/plugins/token-tracker/` (defaults to `~/.local/share/rune-opencode.stable/plugins/token-tracker/`)
+Requires OpenCode `2.6.4` or newer. Install from GitHub with the OpenCode CLI:
 
-When upgrading, replace the entire `icons/` directory so old logos aren't left in the installation. Reload the plugin or reopen Rune Desktop and approve the requested capabilities.
+```sh
+opencode plugin add "github:iamk4t/opencode-token-tracker#v1.1.1"
+```
+
+Or add this entry to `plugins` in your global `opencode.jsonc`:
+
+```jsonc
+{
+  "plugins": ["github:iamk4t/opencode-token-tracker#v1.1.1"]
+}
+```
+
+Reload the plugin or reopen OpenCode Desktop and approve the requested capabilities.
+
+### Manual install (drag-and-drop folder)
+
+1. Download `token-tracker-v1.1.1.zip` from [GitHub Releases](https://github.com/iamk4t/opencode-token-tracker/releases/latest).
+2. Extract it. The ZIP contains a `token-tracker/` folder.
+3. Drag that folder into the Rune Desktop Stable plugins folder:
+   - **Windows:** `%APPDATA%\rune-opencode.stable\plugins\`
+   - **macOS:** `~/Library/Application Support/rune-opencode.stable/plugins/`
+   - **Linux:** `$XDG_DATA_HOME/rune-opencode.stable/plugins/` (defaults to `~/.local/share/rune-opencode.stable/plugins/`)
+
+After dragging, the manifest should be at `...\plugins\token-tracker\plugin.toml`. When upgrading, replace the entire `token-tracker` folder so old icons aren't left behind. Reload the plugin or reopen Rune Desktop and approve the requested capabilities.
 
 ## Capabilities & Privacy
 
