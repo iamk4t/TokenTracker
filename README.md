@@ -31,7 +31,7 @@ Windows Rune Desktop is the primary target. The macOS and Linux code paths are i
 
 ## Installation
 
-Download the `token-tracker-v*.zip` asset from [GitHub Releases](https://github.com/iamk4t/TokenTracker/releases/latest). If the repo is private, sign in with an account that has access. Extract the ZIP into the Rune Desktop Stable plugin folder so `plugin.toml` is directly inside it:
+Download the `token-tracker-v*.zip` asset from [GitHub Releases](https://github.com/iamk4t/opencode-token-tracker/releases/latest). Extract the ZIP into the Rune Desktop Stable plugin folder so `plugin.toml` is directly inside it:
 
 - **Windows:** `%APPDATA%\rune-opencode.stable\plugins\token-tracker\`
 - **macOS:** `~/Library/Application Support/rune-opencode.stable/plugins/token-tracker/`
