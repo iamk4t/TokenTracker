@@ -6,15 +6,15 @@ An OpenCode Rune Desktop plugin (GUI contract `1.22`) for session tokens, contex
 
 | Limits | Session |
 | --- | --- |
-| ![Limits tab with provider quota cards and wallet balance](docs/screenshots/limits.png) | ![Session tab with token breakdown and context window](docs/screenshots/session.png) |
+| <img src="docs/screenshots/limits.png" alt="Limits tab with provider quota cards and wallet balance" width="360"> | <img src="docs/screenshots/session.png" alt="Session tab with token breakdown and context window" width="360"> |
 
 | Stats | Options |
 | --- | --- |
-| ![Stats tab with provider usage totals](docs/screenshots/stats.png) | ![Options tab with keys, display settings, and provider labels](docs/screenshots/options.png) |
+| <img src="docs/screenshots/stats.png" alt="Stats tab with provider usage totals" width="360"> | <img src="docs/screenshots/options.png" alt="Options tab with keys, display settings, and provider labels" width="360"> |
 
 | Message footer | Header pill |
 | --- | --- |
-| ![Per-message token usage and price below a model message](docs/screenshots/message-footer.png) | ![Token Tracker header pill as a separate button next to Rune's built-in usage indicator](docs/screenshots/header-pill.png) |
+| <img src="docs/screenshots/message-footer.png" alt="Per-message token usage and price below a model message" width="360"> | <img src="docs/screenshots/header-pill.png" alt="Token Tracker header pill as a separate button next to Rune's built-in usage indicator" width="360"> |
 
 ## Features
 
