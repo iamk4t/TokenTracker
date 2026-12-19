@@ -1,0 +1,11 @@
+# AI working artifacts & local helper scripts
+_AiFiles/
+
+# Local user references & screenshots (not for public repo)
+_References/
+
+# Temporary / OS files
+*.tmp
+*.log
+.DS_Store
+Thumbs.db
