@@ -6,7 +6,7 @@ const {
 } = require("./quota-config")
 
 const PANEL_ID = "usage"
-const PLUGIN_VERSION = "1.2.2"
+const PLUGIN_VERSION = "1.2.3"
 const STREAM_THROTTLE_MS = 150
 const MAX_CACHED_SESSIONS = 64
 const ACTIVE_TAB_STORE = "activeTab"
@@ -1380,9 +1380,16 @@ module.exports = plugin.defineWindow((ctx) => {
       const parsed = JSON.parse(raw)
       if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {}
       const out = {}
-      for (const [k, v] of Object.entries(parsed)) {
-        const n = finiteOrNull(v)
-        if (n != null && n > 0) out[String(k).slice(0, 160)] = n
+      for (const [k, entry] of Object.entries(parsed)) {
+        const key = String(k).slice(0, 160)
+        if (entry && typeof entry === "object" && !Array.isArray(entry)) {
+          const total = finiteOrNull(entry.v)
+          const confidence = finiteOrNull(entry.c)
+          if (total != null && total > 0) out[key] = { v: total, c: confidence != null ? clamp(confidence, 0, 100) : 0 }
+        } else {
+          const legacy = finiteOrNull(entry)
+          if (legacy != null && legacy > 0) out[key] = { v: legacy, c: 0 }
+        }
       }
       return out
     } catch {
@@ -1390,11 +1397,16 @@ module.exports = plugin.defineWindow((ctx) => {
     }
   }
 
-  function saveQuotaTokenCap(capKey, total) {
+  function saveQuotaTokenCap(capKey, total, usedPct) {
     if (!capKey || !Number.isFinite(total) || total <= 0) return
+    const pct = clamp(finiteOrNull(usedPct) || 0, 0, 100)
     const caps = readQuotaTokenCaps()
-    if (caps[capKey] === total) return
-    caps[capKey] = total
+    const previous = caps[capKey]
+    // Keep the reading from the window that was used most heavily: higher
+    // used percentages have less rounding error, so the estimate improves over time.
+    if (previous && pct + 0.001 < previous.c) return
+    if (previous && previous.v === total && previous.c === pct) return
+    caps[capKey] = { v: total, c: pct }
     const bounded = Object.fromEntries(Object.entries(caps).slice(-64))
     const raw = JSON.stringify(bounded)
     if (quotaTokenCapsStore) quotaTokenCapsStore.Set(raw)
@@ -1404,21 +1416,27 @@ module.exports = plugin.defineWindow((ctx) => {
   function quotaTokenOptionsFor(capKey, localUsed, usedPct) {
     const used = finiteOrNull(localUsed)
     const pct = finiteOrNull(usedPct)
+    if (used == null) {
+      return {
+        tokenText: "Calculating tokens...",
+        tokenHelp: "Waiting for local token usage and the provider percentage to calculate the estimated maximum.\nLocal usage only; other devices and web chats are not included.",
+      }
+    }
     const estimate = estimateQuotaTokens(used, pct)
     if (estimate) {
-      saveQuotaTokenCap(capKey, estimate.estimatedTotal)
+      saveQuotaTokenCap(capKey, estimate.estimatedTotal, pct)
       return { tokenText: estimate.tokenText, tokenHelp: estimate.tokenHelp }
     }
     const cap = readQuotaTokenCaps()[capKey]
     if (cap != null) {
       return {
-        tokenText: `~${exact(used == null ? 0 : used)} / ~${exact(cap)} tokens`,
-        tokenHelp: `Estimated token maximum from an earlier local calibration for this window type.\nLocal usage only; other devices and web chats are not included.`,
+        tokenText: `~${exact(used)} / ~${exact(cap.v)} tokens`,
+        tokenHelp: `Estimated token maximum from the best local calibration so far (${Math.round(cap.c * 10) / 10}% used reading).\nLocal usage only; other devices and web chats are not included.`,
       }
     }
     return {
-      tokenText: `${exact(used == null ? 0 : used)} / \u2014 tokens`,
-      tokenHelp: `The estimated token maximum appears after local usage and a provider percentage above 0% are recorded for this window.\nLocal usage only; other devices and web chats are not included.`,
+      tokenText: "Calculating tokens...",
+      tokenHelp: `Token counts appear once local usage and a provider percentage above 0% are recorded for this window.\nLocal usage only; other devices and web chats are not included.`,
     }
   }
 
@@ -2263,7 +2281,7 @@ module.exports = plugin.defineWindow((ctx) => {
     const ds = external.deepseek
     const dsTokenText = deepseekLocalTokens != null
       ? `${exact(deepseekLocalTokens)} tokens used locally`
-      : null
+      : "Calculating tokens..."
     const dsTokenHelp = "Locally recorded OpenCode tokens for DeepSeek. Wallet balance has no token quota."
     const dsAccent = providerTone("deepseek", isDark).accent
     const dsTitle = resolveProviderName("deepseek", "DeepSeek")
