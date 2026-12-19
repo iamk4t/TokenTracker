@@ -6,7 +6,7 @@ const {
 } = require("./quota-config")
 
 const PANEL_ID = "usage"
-const PLUGIN_VERSION = "1.2.3"
+const PLUGIN_VERSION = "1.2.4"
 const STREAM_THROTTLE_MS = 150
 const MAX_CACHED_SESSIONS = 64
 const ACTIVE_TAB_STORE = "activeTab"
@@ -376,6 +376,24 @@ function windowDurationMs(windowKey) {
   return null
 }
 
+function quotaWindowOrder(windowKey, label, windowMinutes) {
+  const text = `${windowKey || ""} ${label || ""}`.toLowerCase()
+  const mins = finiteOrNull(windowMinutes)
+  if (mins != null && mins > 0 && mins <= 360) return 10
+  if (text.includes("rolling") || text.includes("session") || /(^|[^0-9])5h/.test(text)) return 10
+  if (text.includes("daily") || /(^|[^0-9])24h/.test(text) || /\bday\b/.test(text)) return 20
+  if (text.includes("weekly") || text.includes("week") || /(^|[^0-9])7d/.test(text)) return 30
+  if (text.includes("monthly") || text.includes("month") || /(^|[^0-9])30d/.test(text)) return 40
+  return 50
+}
+
+function sortQuotaWindows(windows, keyOf, labelOf, minutesOf) {
+  return (Array.isArray(windows) ? windows : [])
+    .map((item, index) => ({ item, index, order: quotaWindowOrder(keyOf(item), labelOf(item), minutesOf(item)) }))
+    .sort((a, b) => a.order - b.order || a.index - b.index)
+    .map((entry) => entry.item)
+}
+
 function codexWindowMeta(minutes) {
   const m = Number(minutes) || 0
   if (m > 0 && m <= 360) return { key: "5h", label: "Session" }
@@ -488,15 +506,31 @@ function collectQuotaWindows(limitsData, codex, agy, now, custom) {
   return jobs
 }
 
-function localTokensByProviderIds(statsRes, providerIds) {
+function localProviderUsage(statsRes, providerIds) {
   const data = statsRes && statsRes.json && statsRes.json.data
   if (!data || !Array.isArray(data.models)) return null
-  let total = 0
+  let tokens = 0
+  let cost = 0
   for (const entry of data.models) {
     const pid = String((entry && entry.model && entry.model.providerID) || "")
-    if (providerIds.includes(pid)) total += withTotal(readUsage(entry)).total
+    if (!providerIds.includes(pid)) continue
+    tokens += withTotal(readUsage(entry)).total
+    cost += finiteOrNull(entry && entry.cost) ?? 0
   }
-  return total
+  return { tokens, cost }
+}
+
+function localTokensByProviderIds(statsRes, providerIds) {
+  const usage = localProviderUsage(statsRes, providerIds)
+  return usage ? usage.tokens : null
+}
+
+function estimateDeepSeekTokensLeft(balance, usage) {
+  const bal = finiteOrNull(balance)
+  const tokens = finiteOrNull(usage && usage.tokens)
+  const cost = finiteOrNull(usage && usage.cost)
+  if (bal == null || tokens == null || tokens <= 0 || cost == null || cost <= 0) return null
+  return Math.max(0, roundQuotaTokens((bal * tokens) / cost))
 }
 
 function formatSinceDate(ms) {
@@ -2209,7 +2243,7 @@ module.exports = plugin.defineWindow((ctx) => {
     const source = codex.live ? "Codex account" : "Local Codex snapshot"
     const snapshotHelp = codex.updatedAt > 0 ? `${source} (${formatAge(codex.updatedAt)})` : source
     const status = codex.live ? "Live" : "Snapshot"
-    const cards = codex.windows.map((w) => {
+    const cards = sortQuotaWindows(codex.windows, (w) => w && w.windowKey, (w) => w && w.label, (w) => w && w.windowMinutes).map((w) => {
       if (w.resetsAt != null && w.resetsAt <= now) {
         return cardCol(`codex-${w.id}`, [
           ui.text(w.label, { size: 11, color: "text-weak" }),
@@ -2256,7 +2290,7 @@ module.exports = plugin.defineWindow((ctx) => {
     for (let gi = 0; gi < agy.groups.length; gi += 1) {
       const g = agy.groups[gi]
       const shortGroup = String(g.name || "").replace(/\s*Models$/i, "").trim()
-      for (const b of g.buckets) {
+      for (const b of sortQuotaWindows(g.buckets, (x) => x && x.windowKey, (x) => x && x.label, () => null)) {
         const cardLabel = shortGroup ? `${shortGroup} · ${b.label}` : b.label
         cards.push(
           quotaCard(`agy-${gi}-${b.id}`, cardLabel, b.remainingPct, b.windowKey, b.resetsAt, {
@@ -2277,12 +2311,8 @@ module.exports = plugin.defineWindow((ctx) => {
     ])
   }
 
-  function renderDeepSeekSection(view, isDark, hasDeepSeekProvider, deepseekLocalTokens) {
+  function renderDeepSeekSection(view, isDark, hasDeepSeekProvider, deepseekLocalUsage) {
     const ds = external.deepseek
-    const dsTokenText = deepseekLocalTokens != null
-      ? `${exact(deepseekLocalTokens)} tokens used locally`
-      : "Calculating tokens..."
-    const dsTokenHelp = "Locally recorded OpenCode tokens for DeepSeek. Wallet balance has no token quota."
     const dsAccent = providerTone("deepseek", isDark).accent
     const dsTitle = resolveProviderName("deepseek", "DeepSeek")
     if (!ds.configured && !hasDeepSeekProvider) return null
@@ -2310,11 +2340,6 @@ module.exports = plugin.defineWindow((ctx) => {
                 }),
               }),
             ]),
-            dsTokenText
-              ? ui.row({ w: "full", help: dsTokenHelp }, [
-                  ui.text(dsTokenText, { size: 10, color: "text-muted", mono: true, tabular: true, noWrap: true, truncate: true }),
-                ])
-              : null,
           ],
           { px: 12, py: 8 },
         ),
@@ -2338,8 +2363,15 @@ module.exports = plugin.defineWindow((ctx) => {
         null,
         dsAccent,
       ),
-      ...ds.balances.map((b, i) =>
-        cardCol(
+      ...ds.balances.map((b, i) => {
+        const left = String(b.currency || "").toUpperCase() === "USD"
+          ? estimateDeepSeekTokensLeft(b.total, deepseekLocalUsage)
+          : null
+        const tokenText = left != null ? `~${exact(left)} tokens left` : "Calculating tokens..."
+        const tokenHelp = left != null
+          ? `Estimated tokens left from wallet balance using your local average DeepSeek rate (${moneyExact(deepseekLocalUsage.cost)} for ${exact(deepseekLocalUsage.tokens)} locally recorded tokens). Actual tokens vary by model, cache hits, and peak/off-peak pricing.`
+          : "Waiting for local DeepSeek usage and cost data to estimate tokens left from your wallet balance."
+        return cardCol(
           `ds-bal-${i}`,
           [
             ui.row({ w: "full", justify: "between", align: "end", gap: 10 }, [
@@ -2364,15 +2396,13 @@ module.exports = plugin.defineWindow((ctx) => {
                   : null,
               ]),
             ]),
-            dsTokenText
-              ? ui.row({ w: "full", help: dsTokenHelp }, [
-                  ui.text(dsTokenText, { size: 10, color: "text-muted", mono: true, tabular: true, noWrap: true, truncate: true }),
-                ])
-              : null,
+            ui.row({ w: "full", help: tokenHelp }, [
+              ui.text(tokenText, { size: 10, color: "text-muted", mono: true, tabular: true, noWrap: true, truncate: true }),
+            ]),
           ],
           { px: 12, py: 10, gap: 8 },
-        ),
-      ),
+        )
+      }),
     ])
   }
 
@@ -2418,7 +2448,7 @@ module.exports = plugin.defineWindow((ctx) => {
           null,
           providerTone(kind, isDark).accent,
         ),
-        ...acc.windows.map((w) =>
+        ...sortQuotaWindows(acc.windows, (x) => x && x.windowKey, (x) => x && x.label, () => null).map((w) =>
           quotaCard(`cw-${acc.id}-${w.id}`, w.label, w.remainingPct, w.windowKey, w.resetsAt, {
             kind: guessProviderKind(`${acc.label} ${w.label}`),
             isDark,
@@ -3247,8 +3277,8 @@ module.exports = plugin.defineWindow((ctx) => {
 
       const localWindowResources = []
       const localTokenUsage = {}
-      const deepseekLocalTokens = activeTab === "limits"
-        ? localTokensByProviderIds({ json: { data: statsData } }, QUOTA_TOKEN_PROVIDERS.deepseek)
+      const deepseekLocalUsage = activeTab === "limits"
+        ? localProviderUsage({ json: { data: statsData } }, QUOTA_TOKEN_PROVIDERS.deepseek)
         : null
       if (activeTab === "limits") {
         const cachedWindows = new Map()
@@ -3298,7 +3328,7 @@ module.exports = plugin.defineWindow((ctx) => {
         statsRes && statsRes.error ? statsRes.error : "",
         ...localWindowResources.map((res) => `${res ? res.generation : 0}:${res && res.error ? res.error : ""}`),
         Object.entries(localTokenUsage).map(([key, value]) => `${key}=${value}`).join(","),
-        deepseekLocalTokens == null ? "" : `ds=${deepseekLocalTokens}`,
+        deepseekLocalUsage ? `ds=${deepseekLocalUsage.tokens}:${deepseekLocalUsage.cost}` : "",
         JSON.stringify(readQuotaTokenCaps()),
         usage ? `${usage.total}:${usage.cost}` : "0:0",
       ].join(":")
@@ -3322,7 +3352,7 @@ module.exports = plugin.defineWindow((ctx) => {
           const agySection = renderAgySection(isDark, stacked, localTokenUsage)
           if (agySection) body.push(agySection)
 
-          const dsSection = renderDeepSeekSection(view, isDark, hasDeepSeek, deepseekLocalTokens)
+          const dsSection = renderDeepSeekSection(view, isDark, hasDeepSeek, deepseekLocalUsage)
           if (dsSection) body.push(dsSection)
 
           const customSections = renderCustomSections(isDark, stacked, localTokenUsage)
