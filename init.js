@@ -6,7 +6,7 @@ const {
 } = require("./quota-config")
 
 const PANEL_ID = "usage"
-const PLUGIN_VERSION = "1.2.0"
+const PLUGIN_VERSION = "1.2.1"
 const STREAM_THROTTLE_MS = 150
 const MAX_CACHED_SESSIONS = 64
 const ACTIVE_TAB_STORE = "activeTab"
@@ -422,9 +422,8 @@ function estimateQuotaTokens(localUsed, usedPct) {
   const rawTotal = used / (usedClamped / 100)
   if (!Number.isFinite(rawTotal) || rawTotal <= 0) return null
   const total = Math.max(roundQuotaTokens(rawTotal), used)
-  const left = Math.max(0, total - used)
   return {
-    tokenText: `~${exact(used)} / ~${exact(total)} tokens · ~${exact(left)} left`,
+    tokenText: `~${exact(used)} / ~${exact(total)} tokens`,
     tokenHelp: `Estimated token quota: ${exact(used)} locally counted tokens in this window and ${Math.round(usedClamped * 10) / 10}% used.\nLocal usage only; other devices and web chats are not included.`,
   }
 }
@@ -434,11 +433,20 @@ function quotaTokenOptions(localUsed, usedPct) {
   return estimate ? { tokenText: estimate.tokenText, tokenHelp: estimate.tokenHelp } : {}
 }
 
-function collectQuotaWindows(limitsData, codex, agy, now) {
+function quotaProviderIdsForKind(kind) {
+  const k = String(kind || "").toLowerCase()
+  if (!k || k === "default") return []
+  if (k === "codex" || k === "openai") return ["openai", "codex"]
+  if (k === "agy" || k === "google" || k === "antigravity") return ["google-agy-acp", "google-agy", "antigravity", "google"]
+  if (k === "claude" || k === "anthropic") return ["anthropic", "claude"]
+  return [k]
+}
+
+function collectQuotaWindows(limitsData, codex, agy, now, custom) {
   const jobs = []
   const add = (key, providerIds, resetsAt, durationMs) => {
     const end = parseResetMs(resetsAt)
-    if (end == null || !durationMs || end <= now) return
+    if (!providerIds || providerIds.length === 0 || end == null || !durationMs || end <= now) return
     jobs.push({ key, providerIds, resetsAt: end, durationMs })
   }
   const go = limitsData && limitsData.go
@@ -446,6 +454,17 @@ function collectQuotaWindows(limitsData, codex, agy, now) {
     add("go-rolling", QUOTA_TOKEN_PROVIDERS.opencode, go.rolling && go.rolling.resetsAt, windowDurationMs("5h"))
     add("go-weekly", QUOTA_TOKEN_PROVIDERS.opencode, go.weekly && go.weekly.resetsAt, windowDurationMs("weekly"))
     add("go-monthly", QUOTA_TOKEN_PROVIDERS.opencode, go.monthly && go.monthly.resetsAt, windowDurationMs("monthly"))
+  }
+  const budgets = Array.isArray(limitsData && limitsData.budgets) ? limitsData.budgets : []
+  for (const b of budgets) {
+    if (!b || !b.id) continue
+    const limit = finiteOrNull(b.limit)
+    const spent = finiteOrNull(b.spent)
+    if (limit == null || limit <= 0 || spent == null) continue
+    const providerIds = [...new Set((Array.isArray(b.models) ? b.models : [])
+      .map((m) => String((m && (m.providerID || (m.model && m.model.providerID))) || ""))
+      .filter(Boolean))]
+    add(`budget-${b.id}`, providerIds, b.resetsAt, windowDurationMs("monthly"))
   }
   for (const w of (codex && codex.windows) || []) {
     if (!w || !w.id) continue
@@ -457,6 +476,16 @@ function collectQuotaWindows(limitsData, codex, agy, now) {
     for (const b of (group && group.buckets) || []) {
       if (!b || !b.id) continue
       add(`agy-${gi}-${b.id}`, QUOTA_TOKEN_PROVIDERS.agy, b.resetsAt, windowDurationMs(b.windowKey))
+    }
+  }
+  const accounts = custom && custom.status === "ready" && Array.isArray(custom.accounts) ? custom.accounts : []
+  for (const acc of accounts) {
+    if (!acc) continue
+    const providerIds = quotaProviderIdsForKind(guessProviderKind(acc.label))
+    if (!providerIds.length) continue
+    for (const w of Array.isArray(acc.windows) ? acc.windows : []) {
+      if (!w || !w.id) continue
+      add(`cw-${acc.id}-${w.id}`, providerIds, w.resetsAt, windowDurationMs(w.windowKey))
     }
   }
   return jobs
@@ -2084,6 +2113,7 @@ module.exports = plugin.defineWindow((ctx) => {
         subLabel: `/ ${moneyExact(limit)}`,
         leftWidth: 124,
         help: helpLines,
+        ...quotaTokenOptions(tokenUsage && tokenUsage[`budget-${b.id}`], limit > 0 ? (spent / limit) * 100 : 0),
       }))
     }
 
@@ -2267,7 +2297,7 @@ module.exports = plugin.defineWindow((ctx) => {
     ])
   }
 
-  function renderCustomSections(isDark, stacked) {
+  function renderCustomSections(isDark, stacked, tokenUsage) {
     const custom = external.custom
     if (!custom.configured || custom.status === "unconfigured" || custom.status === "idle") {
       return []
@@ -2315,6 +2345,7 @@ module.exports = plugin.defineWindow((ctx) => {
             isDark,
             stacked,
             limited: w.usedPct >= 100,
+            ...quotaTokenOptions(tokenUsage && tokenUsage[`cw-${acc.id}-${w.id}`], w.usedPct),
           }),
         ),
       ])
@@ -3139,7 +3170,7 @@ module.exports = plugin.defineWindow((ctx) => {
       const localTokenUsage = {}
       if (activeTab === "limits") {
         const cachedWindows = new Map()
-        for (const job of collectQuotaWindows(limitsData, external.codex, external.agy, now)) {
+        for (const job of collectQuotaWindows(limitsData, external.codex, external.agy, now, external.custom)) {
           const from = Math.max(0, Math.floor(job.resetsAt - job.durationMs))
           if (!from) continue
           const cacheKey = `${job.providerIds.join(",")}:${from}`
@@ -3210,7 +3241,7 @@ module.exports = plugin.defineWindow((ctx) => {
           const dsSection = renderDeepSeekSection(view, isDark, hasDeepSeek)
           if (dsSection) body.push(dsSection)
 
-          const customSections = renderCustomSections(isDark, stacked)
+          const customSections = renderCustomSections(isDark, stacked, localTokenUsage)
           if (customSections.length > 0) body.push(...customSections)
 
           if (body.length === 0) {
