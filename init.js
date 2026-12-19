@@ -6,7 +6,7 @@ const {
 } = require("./quota-config")
 
 const PANEL_ID = "usage"
-const PLUGIN_VERSION = "1.2.4"
+const PLUGIN_VERSION = "1.2.5"
 const STREAM_THROTTLE_MS = 150
 const MAX_CACHED_SESSIONS = 64
 const ACTIVE_TAB_STORE = "activeTab"
@@ -2289,9 +2289,8 @@ module.exports = plugin.defineWindow((ctx) => {
     const cards = []
     for (let gi = 0; gi < agy.groups.length; gi += 1) {
       const g = agy.groups[gi]
-      const shortGroup = String(g.name || "").replace(/\s*Models$/i, "").trim()
       for (const b of sortQuotaWindows(g.buckets, (x) => x && x.windowKey, (x) => x && x.label, () => null)) {
-        const cardLabel = shortGroup ? `${shortGroup} · ${b.label}` : b.label
+        const cardLabel = b.label
         cards.push(
           quotaCard(`agy-${gi}-${b.id}`, cardLabel, b.remainingPct, b.windowKey, b.resetsAt, {
             kind: guessProviderKind(`${g.name} ${b.label}`),

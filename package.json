@@ -1,6 +1,6 @@
 {
   "name": "opencode-token-tracker",
-  "version": "1.2.4",
+  "version": "1.2.5",
   "description": "100% vibe-coded OpenCode / Rune Desktop plugin for session tokens, context usage, provider quotas, and balances.",
   "license": "MIT",
   "exports": {
