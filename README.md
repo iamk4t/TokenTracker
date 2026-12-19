@@ -2,6 +2,16 @@
 
 An OpenCode Rune Desktop plugin (GUI contract `1.22`) for session tokens, context window usage, provider rate limits, wallet balances, and local OpenCode stats.
 
+## Screenshots
+
+| Limits | Session |
+| --- | --- |
+| ![Limits tab with provider quota cards and wallet balance](docs/screenshots/limits.png) | ![Session tab with token breakdown and context window](docs/screenshots/session.png) |
+
+| Stats | Options |
+| --- | --- |
+| ![Stats tab with provider usage totals](docs/screenshots/stats.png) | ![Options tab with keys, display settings, and provider labels](docs/screenshots/options.png) |
+
 ## Features
 
 - **Header pill (`session.header`)** — live session total (and cost when reported); click to toggle the side panel.
