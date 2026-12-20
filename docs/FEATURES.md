@@ -35,6 +35,10 @@ All text follows your configured OpenCode UI font (with tabular figures for alig
 ### 1. Limits
 Displays live quota windows and wallet balances across every active source, ordered with **Session / 5h** windows above **Weekly** windows:
 
+<p>
+  <img src="screenshots/limits.png" alt="Full Limits tab showing quotas, pace forecasts, wallet balance, freshness badges and reset timers" width="340">
+</p>
+
 - **OpenCode Go & Console budgets** *(built-in, `/api/experimental/usage/limits`)*
 - **ChatGPT · Codex** *(reads live account rate limits via `codex app-server`, with local session snapshots labeled **Snapshot** as a fallback)*
 - **Antigravity** *(runs local `agy usage --json` if installed)*
@@ -61,12 +65,22 @@ Because provider APIs report percentages instead of exact token caps, Token Trac
 > Estimates are local-only (`~`) and exclude external web chats (e.g. ChatGPT web) or usage on other devices.
 
 ### 2. Session
+
+<p>
+  <img src="screenshots/session.png" alt="Full Session tab showing totals, token breakdown, context window, context breakdown and recent context changes" width="340">
+</p>
+
 - **Hero tiles:** cumulative session total with the prompt cache hit rate, and reported USD cost. The session rate uses summed token counts across the session.
 - **Token breakdown:** segmented bar and legend across **Cache read** (`status-success`), **Input** (`status-info`), **Output** (`accent`), **Thinking** (`status-warning`), and **Cache write** (`text-muted`).
 - **Context window:** usage percentage, measured/limit ratio, compaction trigger marker, and expandable per-bucket breakdown (code mode, files, shell output, thinking, conversation, MCP tools, etc.).
 - **Recent context changes:** prompt size and change by turn, with individual steps shown when the host can’t reliably group them. The first reading for a model or context epoch is a baseline. A compaction shows reclaimed tokens only when the plugin observed comparable readings on both sides.
 
 ### 3. Stats
+
+<p>
+  <img src="screenshots/stats.png" alt="Full Stats tab showing range filters, CSV export, daily usage chart, cache hit rate, providers, models and inactive providers" width="340">
+</p>
+
 - **Today**, **7 days**, **30 days**, and **All time** filter totals and provider/model breakdowns. Days start at midnight UTC.
 - The daily chart switches between tokens and reported USD cost, with compact axis labels such as `1mil` and `1k$`. **Daily values** shows exact figures for each day. The **All time** totals cover the full history, with its chart limited to the last 30 days.
 - **Export CSV** saves the selected range to Token Tracker’s local plugin data folder. **Show last export** reveals the file in your file manager. The CSV contains a total row and per-model usage, cache counts, and reported USD cost, with no prompts or credentials.
@@ -75,6 +89,11 @@ Because provider APIs report percentages instead of exact token caps, Token Trac
 - Collapses disconnected/inactive providers into a single summary card at the bottom.
 
 ### 4. Options
+
+<p>
+  <img src="screenshots/options.png" alt="Full Options tab showing keys and sources, display toggles, data and refresh, provider labels and About" width="340">
+</p>
+
 - **Keys & sources:** add/update/remove your DeepSeek API key or custom HTTP quota source (with destructive delete confirmation).
 - **Display toggles:**
   - **Header pill** — show live session total in top bar.

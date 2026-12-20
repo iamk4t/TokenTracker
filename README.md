@@ -38,6 +38,17 @@
   <a href="docs/FEATURES.md"><strong>📖 Read the full feature &amp; token estimation guide →</strong></a>
 </p>
 
+## Screenshots
+
+<p align="center">
+  <img src="docs/screenshots/limits.png" alt="Limits tab with provider quotas, pace forecasts, wallet balances, freshness badges and reset timers" width="270">
+  <img src="docs/screenshots/session.png" alt="Session tab with token breakdown, context window, full context breakdown and recent context changes" width="270">
+</p>
+<p align="center">
+  <img src="docs/screenshots/stats.png" alt="Stats tab with date ranges, daily usage chart, exact daily values, providers and model breakdowns" width="270">
+  <img src="docs/screenshots/options.png" alt="Options tab with keys and sources, display toggles, refresh interval and provider labels" width="270">
+</p>
+
 ## Compatibility
 
 Windows Rune Desktop is the primary target. The macOS and Linux code paths are included but haven't been tested end to end in Rune Desktop. Web and the OpenCode terminal UI aren't supported.

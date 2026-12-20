@@ -191,9 +191,9 @@ const THEMES = {
 // ── Layout config for the 4-window fanned arc ───────────────────────────────
 const HERO_LAYOUT = {
   width: 1812,
-  height: 1100,
+  height: 1240,
   panelWidth: 368,
-  panelHeight: 844,
+  panelHeight: 1010,
   // Slight overlap + gentle fan arc matching the README sketch
   windows: [
     { tab: "limits",  x: 146,  y: 128, rotate: -6.0, z: 1 },
@@ -201,6 +201,15 @@ const HERO_LAYOUT = {
     { tab: "stats",   x: 890,  y: 82,  rotate:  2.0, z: 3 },
     { tab: "options", x: 1266, y: 128, rotate:  6.0, z: 4 },
   ],
+}
+
+// Full-length standalone tab captures. Keep enough room for every section,
+// including the last provider card and the About panel.
+const FULL_TAB_HEIGHTS = {
+  limits: 930,
+  session: 900,
+  stats: 1010,
+  options: 790,
 }
 
 // ── Deterministic mock showcase data (all 5 providers & UI states) ──────────
@@ -339,16 +348,23 @@ const MOCK_DATA = {
       ],
       buckets: [
         ["Code mode", "172,400 (42)"],
+        ["Base prompt", "124,780 (1)"],
         ["Files", "104,200 (19)"],
         ["Shell output", "61,800 (28)"],
         ["Thinking", "28,450 (14)"],
+        ["Attachments", "22,310 (8)"],
         ["Conversation", "18,940 (31)"],
+        ["Skills", "9,640 (3)"],
+        ["Code mode catalog", "7,820 (4)"],
         ["MCP tools", "4,210 (3)"],
       ],
       changes: [
         ["Turn 24", "390.0k · +18.4k"],
         ["Turn 23", "371.6k · +9.2k"],
         ["Turn 22", "362.4k · +34.1k"],
+        ["Turn 21", "328.3k · +6.8k"],
+        ["Turn 20", "321.5k · +11.7k"],
+        ["Turn 19", "309.8k · +4.2k"],
       ],
     },
   },
@@ -695,6 +711,7 @@ function renderSessionBody(theme, icons) {
 function renderDailyChartHtml(values) {
   const ticks = chartTicks(Math.max(...values), false)
   const max = ticks[ticks.length - 1]
+  const dates = ["12-14", "12-15", "12-16", "12-17", "12-18", "12-19", "12-20"]
   return `
     <div class="card">
       <span class="sec-title">Daily usage · UTC</span>
@@ -707,11 +724,13 @@ function renderDailyChartHtml(values) {
           <div class="daily-grid">
             ${ticks.map(() => `<div class="divider"></div>`).join("")}
           </div>
-          <div class="daily-bars">
+          <div class="daily-bars" style="grid-template-columns:repeat(${dates.length},1fr)">
             ${values.map((value) => `<span style="height:${value / max * 100}%"></span>`).join("")}
           </div>
         </div>
-        <div class="daily-dates"><span>12-14</span><span>12-17</span><span>12-20</span></div>
+        <div class="daily-dates" style="grid-template-columns:repeat(${dates.length},1fr)">
+          ${dates.map((date) => `<span>${esc(date)}</span>`).join("")}
+        </div>
       </div>
       <span class="card-caption">Daily values ▸</span>
     </div>
@@ -1178,9 +1197,9 @@ const SHARED_CSS = `
   .daily-plot { height: 88px; position: relative; min-height: 0; }
   .daily-grid, .daily-bars { position: absolute; top: 5px; left: 0; right: 0; bottom: 5px; display: flex; min-height: 0; }
   .daily-grid { flex-direction: column; justify-content: space-between; }
-  .daily-bars { align-items: flex-end; justify-content: space-around; }
-  .daily-bars span { width: 9%; background: var(--accent); }
-  .daily-dates { grid-column: 2; display: flex; justify-content: space-between; }
+  .daily-bars { display: grid; align-items: end; }
+  .daily-bars span { justify-self: center; width: 64%; background: var(--accent); border-radius: 2px 2px 0 0; }
+  .daily-dates { grid-column: 2; display: grid; text-align: center; }
   .stat-hdr { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
   .stat-nums { display: inline-flex; align-items: center; gap: 6px; }
   .stat-cost { font-size: 9.5px; color: var(--text-muted); }
@@ -1257,14 +1276,15 @@ function buildHeroDocument(themeKeys, icons, palette, version, bgMode) {
 function buildSingleTabDocument(tab, themeKey, icons, palette, version, bgMode) {
   const theme = THEMES[themeKey] || THEMES["tokyo-night"]
   const bgCss = bgMode === "dark" ? "#0d1117" : bgMode === "light" ? "#f6f8fa" : "transparent"
+  const height = FULL_TAB_HEIGHTS[tab] || HERO_LAYOUT.panelHeight
   return `<!doctype html>
 <html>
 <head>
 <meta charset="utf-8" />
 <style>${SHARED_CSS}</style>
 </head>
-<body style="background:${bgCss};width:${HERO_LAYOUT.panelWidth + 24}px;height:${HERO_LAYOUT.panelHeight + 24}px;padding:12px">
-  ${renderPanelHtml(tab, theme, icons, palette, version)}
+<body style="background:${bgCss};width:${HERO_LAYOUT.panelWidth + 24}px;height:${height + 24}px;padding:12px">
+  ${renderPanelHtml(tab, theme, icons, palette, version, `height:${height}px`)}
 </body>
 </html>`
 }
@@ -1489,8 +1509,9 @@ if (opts.tabs) {
     const tab = HERO_LAYOUT.windows[i].tab
     const themeKey = opts.themes[i] || opts.themes[0]
     const outTab = path.join(outDir, `${tab}.png`)
+    const tabHeight = FULL_TAB_HEIGHTS[tab] || HERO_LAYOUT.panelHeight
     const tabHtml = buildSingleTabDocument(tab, themeKey, icons, palette, version, opts.bg)
-    captureHtml(browser, tabHtml, outTab, HERO_LAYOUT.panelWidth + 24, HERO_LAYOUT.panelHeight + 24, opts.scale)
-    console.log(`Generated tab screenshot: ${outTab}`)
+    captureHtml(browser, tabHtml, outTab, HERO_LAYOUT.panelWidth + 24, tabHeight + 24, opts.scale)
+    console.log(`Generated tab screenshot: ${outTab} (${(HERO_LAYOUT.panelWidth + 24) * opts.scale}x${(tabHeight + 24) * opts.scale})`)
   }
 }
