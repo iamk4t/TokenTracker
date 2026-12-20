@@ -1230,10 +1230,13 @@ function findBrowser() {
   throw new Error("Could not find Chrome, Edge, or Chromium for headless screenshot capture.")
 }
 
+let shotSeq = 0
 function captureHtml(browser, html, outPng, width, height, scale) {
   fs.mkdirSync(path.dirname(outPng), { recursive: true })
-  const tmpHtml = path.join(os.tmpdir(), `token-tracker-shot-${process.pid}-${Date.now()}.html`)
-  const tmpProfile = path.join(os.tmpdir(), `token-tracker-profile-${process.pid}-${Date.now()}`)
+  shotSeq += 1
+  const id = `${process.pid}-${Date.now()}-${shotSeq}`
+  const tmpHtml = path.join(os.tmpdir(), `token-tracker-shot-${id}.html`)
+  const tmpProfile = path.join(os.tmpdir(), `token-tracker-profile-${id}`)
   fs.writeFileSync(tmpHtml, html, "utf8")
   try {
     const fileUrl = `file:///${tmpHtml.replaceAll("\\", "/")}`
@@ -1246,7 +1249,7 @@ function captureHtml(browser, html, outPng, width, height, scale) {
       `--force-device-scale-factor=${scale}`,
       `--window-size=${width},${height}`,
       "--default-background-color=00000000",
-      "--virtual-time-budget=1000",
+      "--virtual-time-budget=1500",
       `--screenshot=${outPng}`,
       fileUrl,
     ]
@@ -1255,9 +1258,49 @@ function captureHtml(browser, html, outPng, width, height, scale) {
       throw new Error(`Headless capture failed (exit ${res.status}): ${res.stderr || res.stdout}`)
     }
   } finally {
-    fs.rmSync(tmpHtml, { force: true })
-    fs.rmSync(tmpProfile, { recursive: true, force: true })
+    try { fs.rmSync(tmpHtml, { force: true }) } catch { /* Ignore */ }
+    try { fs.rmSync(tmpProfile, { recursive: true, force: true }) } catch { /* Ignore */ }
   }
+}
+
+function buildHeaderPillDocument(themeKey, bgMode) {
+  const theme = THEMES[themeKey] || THEMES["tokyo-night"]
+  const bgCss = bgMode === "dark" ? "#0d1117" : bgMode === "light" ? "#f6f8fa" : "transparent"
+  const ring = `<svg width="20" height="20" viewBox="0 0 20 20" fill="none"><circle cx="10" cy="10" r="7.5" stroke="${theme.borderStrong}" stroke-width="2.2"/><path d="M10 2.5A7.5 7.5 0 0 1 17.5 10" stroke="${theme.textStrong}" stroke-width="2.2" stroke-linecap="round"/></svg>`
+  const panelIcon = `<svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="${theme.textMuted}" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="4" width="15" height="12" rx="2"/><rect x="10.5" y="4" width="7" height="6" rx="1"/></svg>`
+  return `<!doctype html>
+<html>
+<head><meta charset="utf-8" /><style>${SHARED_CSS}</style></head>
+<body style="background:${bgCss};width:420px;height:156px;padding:24px;display:flex;align-items:center;justify-content:center">
+  <div style="width:100%;display:flex;align-items:center;justify-content:center;gap:12px;background:${theme.bgBase};border:1px solid ${theme.borderWeak};border-radius:12px;padding:12px 18px;box-shadow:0 8px 20px rgba(0,0,0,0.30)">
+    ${ring}
+    <span style="font-size:14px;font-weight:500;color:${theme.textMuted}">390k</span>
+    ${panelIcon}
+    <span style="display:inline-flex;align-items:center;background:${theme.surface2};border:1px solid ${theme.borderStrong};color:${theme.textStrong};font-size:14px;font-weight:600;border-radius:999px;padding:6px 14px;line-height:1;white-space:nowrap">1.28m · $1.42</span>
+  </div>
+</body>
+</html>`
+}
+
+function buildMessageFooterDocument(themeKey, bgMode) {
+  const theme = THEMES[themeKey] || THEMES["tokyo-night"]
+  const bgCss = bgMode === "dark" ? "#0d1117" : bgMode === "light" ? "#f6f8fa" : "transparent"
+  const copyIcon = `<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="${theme.textMuted}" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="5.5" y="5.5" width="7" height="8" rx="1.2"/><path d="M3.5 10.5H3a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1h5.5a1 1 0 0 1 1 1v.5"/></svg>`
+  return `<!doctype html>
+<html>
+<head><meta charset="utf-8" /><style>${SHARED_CSS}</style></head>
+<body style="background:${bgCss};width:420px;height:168px;padding:26px;display:flex;align-items:center;justify-content:center">
+  <div style="width:100%;display:flex;flex-direction:column;gap:9px;background:${theme.bgPanel};border:1px solid ${theme.borderWeak};border-radius:12px;padding:16px 18px;box-shadow:0 8px 20px rgba(0,0,0,0.30)">
+    <div style="font-size:14px;color:${theme.textStrong};font-weight:500">All checks passed. Ready to deploy.</div>
+    <div style="display:inline-flex;align-items:center">${copyIcon}</div>
+    <div style="font-size:12px;color:${theme.textFaint};display:inline-flex;align-items:center;gap:4px">
+      <span>Tokens</span>
+      <span style="color:${theme.textMuted};font-weight:500">48.2k</span>
+      <span>· $0.06</span>
+    </div>
+  </div>
+</body>
+</html>`
 }
 
 // ── Main ────────────────────────────────────────────────────────────────────
@@ -1283,12 +1326,20 @@ if (opts.html) {
 captureHtml(browser, heroHtml, opts.out, HERO_LAYOUT.width, HERO_LAYOUT.height, opts.scale)
 console.log(`Generated hero screenshot: ${opts.out} (${HERO_LAYOUT.width * opts.scale}x${HERO_LAYOUT.height * opts.scale})`)
 
+const outDir = path.dirname(opts.out)
+const pillOut = path.join(outDir, "header-pill.png")
+captureHtml(browser, buildHeaderPillDocument(opts.themes[0], opts.bg), pillOut, 420, 156, opts.scale)
+console.log(`Generated header pill screenshot: ${pillOut} (${420 * opts.scale}x${156 * opts.scale})`)
+
+const footerOut = path.join(outDir, "message-footer.png")
+captureHtml(browser, buildMessageFooterDocument(opts.themes[0], opts.bg), footerOut, 420, 168, opts.scale)
+console.log(`Generated message footer screenshot: ${footerOut} (${420 * opts.scale}x${168 * opts.scale})`)
+
 if (opts.tabs) {
-  const dir = path.dirname(opts.out)
   for (let i = 0; i < HERO_LAYOUT.windows.length; i += 1) {
     const tab = HERO_LAYOUT.windows[i].tab
     const themeKey = opts.themes[i] || opts.themes[0]
-    const outTab = path.join(dir, `${tab}.png`)
+    const outTab = path.join(outDir, `${tab}.png`)
     const tabHtml = buildSingleTabDocument(tab, themeKey, icons, palette, version, opts.bg)
     captureHtml(browser, tabHtml, outTab, HERO_LAYOUT.panelWidth + 24, HERO_LAYOUT.panelHeight + 24, opts.scale)
     console.log(`Generated tab screenshot: ${outTab}`)

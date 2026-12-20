@@ -10,10 +10,6 @@
   An OpenCode Rune Desktop plugin (GUI contract <code>1.22</code>) for session tokens, context window usage, provider rate limits, wallet balances, and local OpenCode stats.
 </p>
 
-<p align="center">
-  <sub>Regenerate the hero image anytime with <code>node scripts/generate-hero.mjs</code>.</sub>
-</p>
-
 ## Features
 
 - **Header pill (`session.header`)** — live session total (and cost when reported); click to toggle the side panel.
