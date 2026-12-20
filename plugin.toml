@@ -1,7 +1,7 @@
 id = "token-tracker"
 name = "Token Tracker"
-version = "1.3.0"
+version = "1.4.0"
 contract = "1.22"
 app = "app.js"
-description = "Shows live session and per-message token usage, cost, and a side panel with context window, provider limits, wallet balances, and cross-provider stats."
+description = "Track session and reply usage, context changes, provider quotas and balances, and daily token and cost trends with local CSV export."
 capabilities = ["process", "secrets"]
