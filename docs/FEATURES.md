@@ -16,9 +16,9 @@ Shows the live cumulative session total (and cost when reported). Click to open 
 </p>
 
 ### Per-message footer (`session.message.footer`)
-Shows a compact live token count (and cost when reported) directly below each model reply. Hover for the full breakdown tooltip (input, output, thinking, cache read/write, total, cost, and step count).
+Shows a compact live token count, prompt cache hit rate, and cost when reported directly below each model reply. Hover for the full breakdown tooltip (input, output, thinking, cache read/write, total, cost, and step count).
 
-During an active reply, live counts are character-based estimates (`~`, ~4 chars/token) until the step finishes.
+During an active reply, live output and thinking counts are character-based estimates (`~`, ~4 chars/token) until the step finishes. The cache hit rate uses only reported prompt usage. It divides cache-read tokens by all prompt tokens (uncached input, cache reads, and cache writes). It shows `0% cached` when there are prompt tokens but no cache hits, and is omitted until prompt usage is available.
 
 <p>
   <img src="screenshots/message-footer.png" alt="Token Tracker per-message footer below a model reply" width="360">
@@ -58,12 +58,13 @@ Because provider APIs report percentages instead of exact token caps, Token Trac
 > Estimates are local-only (`~`) and exclude external web chats (e.g. ChatGPT web) or usage on other devices.
 
 ### 2. Session
-- **Hero tiles:** cumulative session total (with `% cached`) and reported USD cost.
+- **Hero tiles:** cumulative session total with the prompt cache hit rate, and reported USD cost. The session rate uses summed token counts across the session.
 - **Token breakdown:** segmented bar and legend across **Cache read** (`status-success`), **Input** (`status-info`), **Output** (`accent`), **Thinking** (`status-warning`), and **Cache write** (`text-muted`).
 - **Context window:** usage percentage, measured/limit ratio, compaction trigger marker, and expandable per-bucket breakdown (code mode, files, shell output, thinking, conversation, MCP tools, etc.).
 
 ### 3. Stats
 - Aggregates local OpenCode history since your earliest recorded message (sessions, steps, total tokens, total cost, active days, and streak).
+- Shows the prompt cache hit rate overall and for each provider and model, calculated from summed token counts.
 - Groups active connected providers with share percentage, cost, tokens, share bar, and expandable per-model rows.
 - Collapses disconnected/inactive providers into a single summary card at the bottom.
 

@@ -707,6 +707,17 @@ function withTotal(parts) {
   }
 }
 
+const CACHE_HIT_HELP = "Prompt cache hit rate: cache-read tokens divided by all prompt tokens (uncached input, cache reads, and cache writes)."
+
+function cacheHitPercent({ input, cacheRead, cacheWrite }) {
+  const promptTokens = input + cacheRead + cacheWrite
+  if (promptTokens <= 0) return null
+  const rounded = Math.round((cacheRead / promptTokens) * 100)
+  if (rounded === 0 && cacheRead > 0) return "<1%"
+  if (rounded === 100 && cacheRead < promptTokens) return ">99%"
+  return `${rounded}%`
+}
+
 function eventPayload(event) {
   let data = event && event.data
   if (data && data.sessionID == null && data.data && typeof data.data === "object") {
@@ -771,6 +782,7 @@ function sortModels(models) {
         modelID: variant ? `${rawId} (${variant})` : rawId,
         steps: entry.steps || 0,
         tokens: u.total,
+        cacheHit: cacheHitPercent(u),
         cost: u.cost,
       }
     })
@@ -1343,9 +1355,9 @@ function breakdownLegendRow(key, label, value, total, color) {
   ])
 }
 
-function heroStatPair(key, leftTitle, leftIcon, leftValue, leftSub, rightTitle, rightIcon, rightValue, rightSub) {
+function heroStatPair(key, leftTitle, leftIcon, leftValue, leftSub, rightTitle, rightIcon, rightValue, rightSub, leftHelp) {
   return ui.row({ key, w: "full", gap: 8 }, [
-    ui.frame(STAT_TILE_FRAME, { direction: "col" }, [
+    ui.frame(STAT_TILE_FRAME, { direction: "col", help: leftHelp }, [
       ui.col({ w: "full", px: 12, py: 10, gap: 4 }, [
         ui.row({ gap: 5, align: "center" }, [
           ui.icon(leftIcon, { size: 12, color: "text-muted", shrink: false }),
@@ -2972,7 +2984,7 @@ module.exports = plugin.defineWindow((ctx) => {
       : []
     const ctxExpanded = getCtxExpanded()
     const total = u.total
-    const cachedPct = total > 0 ? Math.round((u.cacheRead / total) * 100) : 0
+    const cacheHit = cacheHitPercent(uBase)
 
     // Theme-driven semantic tokens for token categories
     const segColors = {
@@ -3017,11 +3029,12 @@ module.exports = plugin.defineWindow((ctx) => {
         "Session total",
         "tokens",
         `${isLiveStreaming ? "~" : ""}${exact(total)}`,
-        isLiveStreaming ? "live updating" : cachedPct > 0 ? `${cachedPct}% cached` : "cumulative tokens",
+        cacheHit ? `${cacheHit} cached` : isLiveStreaming ? "live updating" : "cumulative tokens",
         "Cost",
         "cost",
         u.cost > 0 || !getHideZeroCost() ? money(u.cost) : "\u2014",
         u.cost > 0 ? "reported USD" : "no cost reported",
+        cacheHit ? CACHE_HIT_HELP : undefined,
       ),
       ui.col({ key: "session-breakdown-sec", w: "full", gap: 6 }, [
         sectionHeader("hdr-session-bk", "Token breakdown", "tokens"),
@@ -3148,6 +3161,7 @@ module.exports = plugin.defineWindow((ctx) => {
     if (totals.total === 0 && (statsData.sessions || 0) === 0) {
       return emptyCard("stats-zero", "No usage recorded yet", "Your usage across local OpenCode sessions will appear after your first model response.")
     }
+    const cacheHit = cacheHitPercent(totals)
     const connectedIds = new Set(filterActualProviders(providers, integrations).map((p) => p.id))
     const byProv = aggregateByProvider(statsData.models)
     const allModels = sortModels(statsData.models)
@@ -3176,10 +3190,12 @@ module.exports = plugin.defineWindow((ctx) => {
       const pModels = modelsByProv.get(p.providerID) || []
       const maxM = pModels.reduce((acc, m) => Math.max(acc, m.tokens), 0)
       const isOpen = expandedProviders.has(p.providerID)
+      const providerCacheHit = cacheHitPercent(p)
       const metaLine = [
         `${pModels.length} ${pModels.length === 1 ? "model" : "models"}`,
         stepsWord(p.steps),
-      ].join(" \u00b7 ")
+        providerCacheHit ? `${providerCacheHit} cached` : null,
+      ].filter(Boolean).join(" \u00b7 ")
 
       return cardCol(
         `sp-${p.providerID}`,
@@ -3226,7 +3242,7 @@ module.exports = plugin.defineWindow((ctx) => {
                     ui.row({ w: "full", justify: "between", align: "center", gap: 8 }, [
                       ui.col({ gap: 1, grow: 1, minW: 0 }, [
                         ui.text(m.modelID, { size: 11, weight: "semibold", color: "text-base", truncate: true }),
-                        ui.text(stepsWord(m.steps), CAPTION),
+                        ui.text(m.cacheHit ? `${stepsWord(m.steps)} \u00b7 ${m.cacheHit} cached` : stepsWord(m.steps), CAPTION),
                       ]),
                       ui.col({ gap: 1, align: "end", shrink: false }, [
                         ui.text(exact(m.tokens), { size: 11, weight: "semibold", color: "text-strong", tabular: true, noWrap: true }),
@@ -3271,6 +3287,11 @@ module.exports = plugin.defineWindow((ctx) => {
         statsData.cost > 0 || !getHideZeroCost() ? money(statsData.cost) : "\u2014",
         `${statsData.activeDays || 0}d active \u00b7 ${statsData.streak || 0}d streak`,
       ),
+      cacheHit
+        ? cardCol("stats-cache-hit", [
+            compactRow("stats-cache-hit-rate", "Prompt cache hit rate", cacheHit),
+          ], { px: 12, py: 8, help: CACHE_HIT_HELP })
+        : null,
       activeProvs.length > 0
         ? ui.col({ key: "stats-prov-sec", w: "full", gap: 6 }, [
             sectionHeader("hdr-stats-prov", "Providers", "tokens", null),
@@ -3573,7 +3594,7 @@ module.exports = plugin.defineWindow((ctx) => {
         Object.entries(localTokenUsage).map(([key, value]) => `${key}=${value.uncached}:${value.total}`).join(","),
         deepseekLocalUsage ? `ds=${deepseekLocalUsage.pricedUncachedTokens}:${deepseekLocalUsage.pricedTokens}:${deepseekLocalUsage.pricedCost}` : "",
         JSON.stringify(readQuotaTokenCaps()),
-        usage ? `${usage.total}:${usage.cost}` : "0:0",
+        usage ? `${usage.input}:${usage.output}:${usage.reasoning}:${usage.cacheRead}:${usage.cacheWrite}:${usage.cost}` : "",
       ].join(":")
 
       return view.Memo("token-tracker-panel", version, () => {
@@ -3790,6 +3811,7 @@ module.exports = plugin.defineWindow((ctx) => {
       const streamingActive = Boolean(stForCheck && stForCheck.active)
       if (displayTotal === 0 && cost === 0 && !streamingActive) return null
 
+      const cacheHit = cacheHitPercent({ input, cacheRead, cacheWrite })
       const hideZero = getHideZeroCost()
       const version = [
         props.messageId || "",
@@ -3818,6 +3840,7 @@ module.exports = plugin.defineWindow((ctx) => {
         cacheRead + cacheWrite > 0
           ? `Cache: ${exact(cacheRead)} read \u00b7 ${exact(cacheWrite)} write`
           : null,
+        cacheHit ? `${cacheHit} cached\n${CACHE_HIT_HELP}` : null,
         `Total: ${isEstimated ? "~" : ""}${exact(displayTotal)} tokens`,
         `Cost: ${money(cost)}${isEstimated ? " (updates when step ends)" : ""}`,
         steps > 0 ? `Steps: ${steps}` : null,
@@ -3841,6 +3864,15 @@ module.exports = plugin.defineWindow((ctx) => {
             noWrap: true,
             selectable: true,
           }),
+          cacheHit
+            ? ui.text(`\u00b7 ${cacheHit} cached`, {
+                key: "turn-total-cache-hit",
+                size: 11,
+                color: "text-weaker",
+                tabular: true,
+                noWrap: true,
+              })
+            : null,
           cost > 0 || !hideZero
             ? ui.text(`\u00b7 ${money(cost)}`, {
                 key: "turn-total-cost",
