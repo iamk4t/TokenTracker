@@ -1,0 +1,1296 @@
+#!/usr/bin/env node
+/**
+ * Reusable screenshot generator for Token Tracker's GitHub README hero banner.
+ *
+ * Zero npm dependencies: uses Node built-ins + locally installed Chrome, Edge, or Chromium
+ * in headless mode to render crisp 2x DPI PNGs with a transparent background.
+ *
+ * Usage:
+ *   node scripts/generate-hero.mjs
+ *   node scripts/generate-hero.mjs --out docs/screenshots/hero.png
+ *   node scripts/generate-hero.mjs --tabs
+ *   node scripts/generate-hero.mjs --themes tokyo-night,solarized-light,everforest-dark,rose-pine
+ *   node scripts/generate-hero.mjs --bg transparent|dark|light
+ *   node scripts/generate-hero.mjs --html preview.html
+ *
+ * Live auto-sync from repo:
+ *   - icons/*.svg      (inlined directly into the rendered HTML)
+ *   - plugin.toml      (reads current version for the Options > About card)
+ *   - init.js          (extracts provider hex colors from providerTone())
+ *
+ * Note for future updates:
+ *   If you change Token Tracker's UI layout, card structure, or labels in init.js,
+ *   update the corresponding tab template functions below and re-run this script.
+ */
+
+import fs from "node:fs"
+import os from "node:os"
+import path from "node:path"
+import { fileURLToPath } from "node:url"
+import { spawnSync } from "node:child_process"
+
+const __filename = fileURLToPath(import.meta.url)
+const __dirname = path.dirname(__filename)
+const ROOT = path.resolve(__dirname, "..")
+
+// ── CLI flags ───────────────────────────────────────────────────────────────
+function parseArgs(argv) {
+  const opts = {
+    out: path.join(ROOT, "docs", "screenshots", "hero.png"),
+    tabs: false,
+    bg: "transparent",
+    themes: ["tokyo-night", "solarized-light", "everforest-dark", "rose-pine"],
+    html: null,
+    scale: 2,
+  }
+  for (let i = 0; i < argv.length; i += 1) {
+    const a = argv[i]
+    if (a === "--out" && argv[i + 1]) opts.out = path.resolve(argv[++i])
+    else if (a === "--tabs") opts.tabs = true
+    else if (a === "--bg" && argv[i + 1]) opts.bg = argv[++i]
+    else if (a === "--themes" && argv[i + 1]) opts.themes = argv[++i].split(",").map((s) => s.trim()).filter(Boolean)
+    else if (a === "--html" && argv[i + 1]) opts.html = path.resolve(argv[++i])
+    else if (a === "--scale" && argv[i + 1]) opts.scale = Math.max(1, Math.min(3, Number(argv[++i]) || 2))
+  }
+  return opts
+}
+
+// ── OpenCode theme palettes (distinct hues & luminances) ────────────────────
+const THEMES = {
+  "tokyo-night": {
+    name: "Tokyo Night",
+    scheme: "dark",
+    bgBase: "#16161e",
+    bgPanel: "#1a1b26",
+    surface1: "#222436",
+    surface2: "#292e42",
+    borderWeak: "#33384d",
+    borderStrong: "#414868",
+    textStrong: "#c0caf5",
+    textBase: "#a9b1d6",
+    textWeak: "#8b93b8",
+    textMuted: "#737aa2",
+    textFaint: "#565f89",
+    accent: "#7aa2f7",
+    statusSuccess: "#9ece6a",
+    statusInfo: "#7dcfff",
+    statusWarning: "#e0af68",
+    statusDanger: "#f7768e",
+    statusDangerSoft: "rgba(247, 118, 142, 0.16)",
+  },
+  "solarized-light": {
+    name: "Solarized Light",
+    scheme: "light",
+    bgBase: "#eee8d5",
+    bgPanel: "#fdf6e3",
+    surface1: "#f6efe0",
+    surface2: "#eae2cf",
+    borderWeak: "#dfd6be",
+    borderStrong: "#cbbfa1",
+    textStrong: "#073642",
+    textBase: "#3c545b",
+    textWeak: "#586e75",
+    textMuted: "#657b83",
+    textFaint: "#839496",
+    accent: "#268bd2",
+    statusSuccess: "#859900",
+    statusInfo: "#2aa198",
+    statusWarning: "#b58900",
+    statusDanger: "#dc322f",
+    statusDangerSoft: "rgba(220, 50, 47, 0.12)",
+  },
+  "everforest-dark": {
+    name: "Everforest Dark",
+    scheme: "dark",
+    bgBase: "#1e2326",
+    bgPanel: "#272e33",
+    surface1: "#2e383c",
+    surface2: "#374145",
+    borderWeak: "#3c4841",
+    borderStrong: "#4f5b58",
+    textStrong: "#d3c6aa",
+    textBase: "#c5b99e",
+    textWeak: "#9da9a0",
+    textMuted: "#859289",
+    textFaint: "#7a8478",
+    accent: "#a7c080",
+    statusSuccess: "#a7c080",
+    statusInfo: "#7fbbb3",
+    statusWarning: "#dbbc7f",
+    statusDanger: "#e67e80",
+    statusDangerSoft: "rgba(230, 126, 128, 0.16)",
+  },
+  "rose-pine": {
+    name: "Rose Pine",
+    scheme: "dark",
+    bgBase: "#13111c",
+    bgPanel: "#191724",
+    surface1: "#1f1d2e",
+    surface2: "#26233a",
+    borderWeak: "#312d47",
+    borderStrong: "#403d52",
+    textStrong: "#e0def4",
+    textBase: "#c4c1dc",
+    textWeak: "#908caa",
+    textMuted: "#837fa0",
+    textFaint: "#6e6a86",
+    accent: "#eb6f92",
+    statusSuccess: "#31748f",
+    statusInfo: "#9ccfd8",
+    statusWarning: "#f6c177",
+    statusDanger: "#eb6f92",
+    statusDangerSoft: "rgba(235, 111, 146, 0.16)",
+  },
+  "gruvbox-dark": {
+    name: "Gruvbox Dark",
+    scheme: "dark",
+    bgBase: "#1d2021",
+    bgPanel: "#282828",
+    surface1: "#32302f",
+    surface2: "#3c3836",
+    borderWeak: "#46413e",
+    borderStrong: "#5a524c",
+    textStrong: "#fbf1c7",
+    textBase: "#ebdbb2",
+    textWeak: "#bdae93",
+    textMuted: "#a89984",
+    textFaint: "#928374",
+    accent: "#fe8019",
+    statusSuccess: "#b8bb26",
+    statusInfo: "#83a598",
+    statusWarning: "#fabd2f",
+    statusDanger: "#fb4934",
+    statusDangerSoft: "rgba(251, 73, 52, 0.16)",
+  },
+  "catppuccin-mocha": {
+    name: "Catppuccin Mocha",
+    scheme: "dark",
+    bgBase: "#11111b",
+    bgPanel: "#1e1e2e",
+    surface1: "#252538",
+    surface2: "#313244",
+    borderWeak: "#3a3c52",
+    borderStrong: "#45475a",
+    textStrong: "#cdd6f4",
+    textBase: "#bac2de",
+    textWeak: "#9399b2",
+    textMuted: "#7f849c",
+    textFaint: "#6c7086",
+    accent: "#cba6f7",
+    statusSuccess: "#a6e3a1",
+    statusInfo: "#89dceb",
+    statusWarning: "#f9e2af",
+    statusDanger: "#f38ba8",
+    statusDangerSoft: "rgba(243, 139, 168, 0.16)",
+  },
+}
+
+// ── Layout config for the 4-window fanned arc ───────────────────────────────
+const HERO_LAYOUT = {
+  width: 1812,
+  height: 1100,
+  panelWidth: 368,
+  panelHeight: 844,
+  // Slight overlap + gentle fan arc matching the README sketch
+  windows: [
+    { tab: "limits",  x: 146,  y: 128, rotate: -6.0, z: 1 },
+    { tab: "session", x: 514,  y: 82,  rotate: -2.0, z: 2 },
+    { tab: "stats",   x: 890,  y: 82,  rotate:  2.0, z: 3 },
+    { tab: "options", x: 1266, y: 128, rotate:  6.0, z: 4 },
+  ],
+}
+
+// ── Deterministic mock showcase data (all 5 providers & UI states) ──────────
+const MOCK_DATA = {
+  refreshAgeByTab: {
+    limits: "Live",
+    session: "14s",
+    stats: "42s",
+    options: "28s",
+  },
+  limits: [
+    {
+      provider: "claude",
+      name: "Claude",
+      badge: "Pro",
+      cards: [
+        {
+          label: "Session",
+          pct: 78,
+          pace: 45,
+          reset: "2h 14m",
+          tokenLine1: "~412,500 / ~528,800 uncached left",
+          tokenLine2: "~4,810,000 / ~6,166,700 total left",
+        },
+        {
+          label: "Weekly",
+          pct: 42,
+          pace: 49,
+          reset: "3d 11h",
+          tokenLine1: "~2,140,000 / ~5,095,200 uncached left",
+          tokenLine2: "~24,950,000 / ~59,404,800 total left",
+        },
+      ],
+    },
+    {
+      provider: "codex",
+      name: "ChatGPT",
+      badge: "Plus",
+      status: "Live",
+      cards: [
+        {
+          label: "Session",
+          pct: 82,
+          pace: 75,
+          reset: "3h 45m",
+          tokenLine1: "~393,600 / ~480,000 uncached left",
+          tokenLine2: "~4,264,000 / ~5,200,000 total left",
+        },
+        {
+          label: "Weekly",
+          pct: 64,
+          pace: 68,
+          reset: "4d 18h",
+          tokenLine1: "~1,850,000 / ~2,890,600 uncached left",
+          tokenLine2: "~20,032,000 / ~31,300,000 total left",
+        },
+      ],
+    },
+    {
+      provider: "agy",
+      name: "Gemini",
+      badge: "Pro",
+      cards: [
+        {
+          label: "Session",
+          pct: 4,
+          pace: 23,
+          reset: "1h 08m",
+          state: "danger",
+          tokenLine1: "~118,200 / ~2,955,000 uncached left",
+          tokenLine2: "~1,640,000 / ~41,000,000 total left",
+        },
+        {
+          label: "Weekly",
+          pct: 59,
+          pace: 78,
+          reset: "5d 11h",
+          tokenLine1: "~8,285,900 / ~14,043,900 uncached left",
+          tokenLine2: "~154,044,000 / ~261,091,500 total left",
+        },
+      ],
+    },
+    {
+      provider: "deepseek",
+      name: "DeepSeek",
+      badge: "API",
+      wallet: {
+        currency: "USD",
+        total: "4.82",
+        topUp: "3.82",
+        grant: "1.00",
+        tokenLine1: "~8,540,000 uncached left",
+        tokenLine2: "~612,000,000 total left",
+      },
+    },
+    {
+      provider: "mistral",
+      name: "Mistral",
+      badge: "API",
+      cards: [
+        {
+          label: "Monthly",
+          pct: 13,
+          pace: 31,
+          reset: "9d 6h",
+          state: "warn",
+          tokenLine1: "~910,000 / ~7,000,000 uncached left",
+          tokenLine2: "~10,140,000 / ~78,000,000 total left",
+        },
+      ],
+    },
+  ],
+  session: {
+    total: "1,284,910",
+    totalSub: "86% cached",
+    cost: "USD 1.42",
+    costSub: "reported USD",
+    segments: [
+      { label: "Cache read", key: "cacheRead", pct: 86, value: "1,105,022", colorToken: "statusSuccess" },
+      { label: "Input",      key: "input",     pct: 8,  value: "102,793",   colorToken: "statusInfo" },
+      { label: "Output",     key: "output",    pct: 3,  value: "38,547",    colorToken: "accent" },
+      { label: "Thinking",   key: "reasoning", pct: 2,  value: "25,698",    colorToken: "statusWarning" },
+      { label: "Cache write",key: "cacheWrite",pct: 1,  value: "12,850",    colorToken: "textMuted" },
+    ],
+    context: {
+      pct: 78,
+      state: "warn",
+      measured: "390.0k",
+      limit: "500.0k",
+      compactionPct: 85,
+      rows: [
+        ["Compaction trigger", "425,000"],
+        ["Reserved output", "75,000"],
+      ],
+      buckets: [
+        ["Code mode", "172,400 (42)"],
+        ["Files", "104,200 (19)"],
+        ["Shell output", "61,800 (28)"],
+        ["Thinking", "28,450 (14)"],
+        ["Conversation", "18,940 (31)"],
+        ["MCP tools", "4,210 (3)"],
+      ],
+    },
+  },
+  stats: {
+    sourceLine: "All local OpenCode sessions · since Oct 12, 2026",
+    total: "51,977,935",
+    totalSub: "148 sessions · 3,964 steps",
+    cost: "USD 39.76",
+    costSub: "46d active · 12d streak",
+    providers: [
+      {
+        id: "claude",
+        name: "Claude",
+        share: 32,
+        cost: "USD 16.40",
+        tokens: "16,632,939",
+        meta: "2 models · 1,284 steps",
+        expanded: true,
+        models: [
+          { name: "claude-sonnet-4.5", steps: "842 steps", tokens: "10,914,220", cost: "USD 7.90", share: 100 },
+          { name: "claude-opus-4.5",   steps: "442 steps", tokens: "5,718,719",  cost: "USD 8.50", share: 52 },
+        ],
+      },
+      {
+        id: "codex",
+        name: "ChatGPT · Codex",
+        share: 25,
+        cost: "USD 11.20",
+        tokens: "12,994,484",
+        meta: "2 models · 982 steps",
+      },
+      {
+        id: "agy",
+        name: "Gemini",
+        share: 18,
+        cost: "USD 6.80",
+        tokens: "9,356,028",
+        meta: "2 models · 740 steps",
+      },
+      {
+        id: "deepseek",
+        name: "DeepSeek",
+        share: 13,
+        cost: "USD 2.48",
+        tokens: "6,757,132",
+        meta: "2 models · 516 steps",
+      },
+      {
+        id: "mistral",
+        name: "Mistral",
+        share: 8,
+        cost: "USD 1.76",
+        tokens: "4,158,235",
+        meta: "1 model · 278 steps",
+      },
+    ],
+    inactive: { count: 2, share: 4, cost: "USD 1.12", tokens: "2,079,117" },
+  },
+  options: {
+    deepseekStatus: "Connected",
+    customHost: "api.mistral.ai",
+    providers: [
+      { id: "claude",   name: "Claude",          sub: "Pro" },
+      { id: "codex",    name: "ChatGPT · Codex", sub: "Plus (auto)" },
+      { id: "agy",      name: "Gemini",          sub: "Pro" },
+      { id: "deepseek", name: "DeepSeek",        sub: "API (auto)" },
+      { id: "mistral",  name: "Mistral",         sub: "API" },
+    ],
+  },
+}
+
+// ── Live asset readers (icons, version, provider colors) ────────────────────
+function readIcons() {
+  const dir = path.join(ROOT, "icons")
+  const map = {}
+  for (const file of fs.readdirSync(dir)) {
+    if (!file.endsWith(".svg")) continue
+    const key = path.basename(file, ".svg")
+    map[key] = fs.readFileSync(path.join(dir, file), "utf8").trim()
+  }
+  return map
+}
+
+function readVersion() {
+  try {
+    const toml = fs.readFileSync(path.join(ROOT, "plugin.toml"), "utf8")
+    const m = toml.match(/^\s*version\s*=\s*"([^"]+)"/m)
+    if (m) return m[1]
+  } catch {
+    // Fallback
+  }
+  return "1.2.7"
+}
+
+function readProviderColors() {
+  // Fallback defaults matching T3 Code + DeepSeek + Mistral
+  const colors = {
+    dark:  { claude: "#d97757", opencode: "#5b9bbd", agy: "#8c7bd1", grok: "#a1a1aa", cursor: "#8b8b8b", pi: "#4d9f8a", muse: "#0866ff", deepseek: "#5c82d6", mistral: "#e8a838" },
+    light: { claude: "#d97757", opencode: "#5b9bbd", agy: "#8c7bd1", grok: "#52525b", cursor: "#8b8b8b", pi: "#4d9f8a", muse: "#0866ff", deepseek: "#3d63b8", mistral: "#c88412" },
+  }
+  try {
+    const src = fs.readFileSync(path.join(ROOT, "init.js"), "utf8")
+    const pairs = [
+      ["claude", /claudeHex\s*=\s*hexColor\("([^"]+)"\)/],
+      ["opencode", /opencodeHex\s*=\s*hexColor\("([^"]+)"\)/],
+      ["agy", /agyHex\s*=\s*hexColor\("([^"]+)"\)/],
+      ["cursor", /cursorHex\s*=\s*hexColor\("([^"]+)"\)/],
+      ["pi", /piHex\s*=\s*hexColor\("([^"]+)"\)/],
+      ["muse", /museHex\s*=\s*hexColor\("([^"]+)"\)/],
+    ]
+    for (const [key, re] of pairs) {
+      const m = src.match(re)
+      if (m) {
+        colors.dark[key] = m[1]
+        colors.light[key] = m[1]
+      }
+    }
+    const ternaryPairs = [
+      ["grok", /grokHex\s*=\s*hexColor\(isDark\s*\?\s*"([^"]+)"\s*:\s*"([^"]+)"\)/],
+      ["deepseek", /deepseekHex\s*=\s*hexColor\(isDark\s*\?\s*"([^"]+)"\s*:\s*"([^"]+)"\)/],
+      ["mistral", /mistralHex\s*=\s*hexColor\(isDark\s*\?\s*"([^"]+)"\s*:\s*"([^"]+)"\)/],
+    ]
+    for (const [key, re] of ternaryPairs) {
+      const m = src.match(re)
+      if (m) {
+        colors.dark[key] = m[1]
+        colors.light[key] = m[2]
+      }
+    }
+  } catch {
+    // Keep fallback colors
+  }
+  return colors
+}
+
+function providerColor(providerId, theme, palette) {
+  if (providerId === "codex" || providerId === "default") return theme.textStrong
+  const set = theme.scheme === "light" ? palette.light : palette.dark
+  return set[providerId] || theme.textStrong
+}
+
+function esc(str) {
+  return String(str)
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+}
+
+function svgIcon(icons, name, size, color) {
+  const raw = icons[name] || icons["provider-default"] || ""
+  return raw.replace(
+    "<svg ",
+    `<svg width="${size}" height="${size}" style="width:${size}px;height:${size}px;color:${color};flex-shrink:0;display:block" `,
+  )
+}
+
+// ── Shared chrome & card HTML builders ──────────────────────────────────────
+function tabBarHtml(activeTab, theme) {
+  const tabs = [
+    ["limits", "Limits"],
+    ["session", "Session"],
+    ["stats", "Stats"],
+    ["options", "Options"],
+  ]
+  return `
+    <div class="topbar">
+      <div class="tabs">
+        ${tabs.map(([id, label]) => `<span class="tab${id === activeTab ? " active" : ""}">${label}</span>`).join("")}
+      </div>
+      <div class="topbar-right">
+        <span class="badge subtle">${esc(MOCK_DATA.refreshAgeByTab[activeTab] || "9s")}</span>
+        <span class="refresh-btn">↻</span>
+      </div>
+    </div>
+  `
+}
+
+function renderQuotaBar(pct, fillColor, pacePct, resetText, theme) {
+  return `
+    <div class="bar-track" style="height:24px">
+      <div class="bar-fill" style="width:${pct}%;background:${fillColor}"></div>
+      ${pacePct != null ? `<div class="pace-tick-wrap" style="left:${pacePct}%"><span class="pace-gap"></span><span class="pace-tick"></span><span class="pace-gap"></span></div>` : ""}
+      ${resetText ? `<span class="reset-pill" style="bottom:3px;padding:1px 5px">↻ ${esc(resetText)}</span>` : ""}
+    </div>
+  `
+}
+
+function renderLimitsBody(theme, icons, palette) {
+  return MOCK_DATA.limits.map((sec) => {
+    const pColor = providerColor(sec.provider, theme, palette)
+    const header = `
+      <div class="sec-hdr">
+        <div class="sec-hdr-left">
+          ${svgIcon(icons, "provider-default", 14, pColor)}
+          <span class="sec-title">${esc(sec.name)}</span>
+          ${sec.badge ? `<span class="badge subtle">${esc(sec.badge)}</span>` : ""}
+        </div>
+        ${sec.status ? `<span class="badge subtle">${esc(sec.status)}</span>` : ""}
+      </div>
+    `
+    if (sec.wallet) {
+      const w = sec.wallet
+      return `
+        <div class="section">
+          ${header}
+          <div class="card card-limit">
+            <div class="wallet-row">
+              <div>
+                <div class="card-label">Wallet balance (${esc(w.currency)})</div>
+                <div class="big-line">
+                  <span class="big-val">${esc(w.currency)} ${esc(w.total)}</span>
+                  <span class="big-sub">left</span>
+                </div>
+              </div>
+              <div class="wallet-meta">
+                <div class="caption-line">Top-up ${esc(w.currency)} ${esc(w.topUp)}</div>
+                <div class="caption-line">Grant ${esc(w.currency)} ${esc(w.grant)}</div>
+              </div>
+            </div>
+            <div class="token-lines">
+              <div class="tok-1">${esc(w.tokenLine1)}</div>
+              <div class="tok-2">${esc(w.tokenLine2)}</div>
+            </div>
+          </div>
+        </div>
+      `
+    }
+    const cardsHtml = sec.cards.map((c) => {
+      const fill = c.state === "danger" ? theme.statusDanger : c.state === "warn" ? theme.statusWarning : pColor
+      const valColor = c.state === "danger" ? theme.statusDanger : c.state === "warn" ? theme.statusWarning : theme.textStrong
+      return `
+        <div class="card card-limit">
+          <div class="quota-row">
+            <div class="quota-left">
+              <div class="card-label">${esc(c.label)}</div>
+              <div class="big-line">
+                <span class="big-val" style="color:${valColor};font-size:16px">${c.pct}%</span>
+                <span class="big-sub">left</span>
+              </div>
+            </div>
+            <div class="quota-bar-col">
+              ${renderQuotaBar(c.pct, fill, c.pace, c.reset, theme)}
+            </div>
+          </div>
+          ${c.tokenLine1 ? `
+            <div class="token-lines">
+              <div class="tok-1">${esc(c.tokenLine1)}</div>
+              ${c.tokenLine2 ? `<div class="tok-2">${esc(c.tokenLine2)}</div>` : ""}
+            </div>
+          ` : ""}
+        </div>
+      `
+    }).join("")
+    return `<div class="section">${header}${cardsHtml}</div>`
+  }).join("")
+}
+
+function renderSessionBody(theme, icons) {
+  const s = MOCK_DATA.session
+  const segBar = s.segments.map((seg) => `<div style="flex:${Math.max(seg.pct, 1.5)};background:${theme[seg.colorToken]}"></div>`).join("")
+  const legend = s.segments.map((seg) => `
+    <div class="legend-row">
+      <div class="legend-left">
+        <span class="dot" style="background:${theme[seg.colorToken]}"></span>
+        <span>${esc(seg.label)}</span>
+      </div>
+      <div class="legend-right">
+        <span class="pct-faint">${seg.pct}%</span>
+        <span class="val-strong">${esc(seg.value)}</span>
+      </div>
+    </div>
+  `).join("")
+  const ctxFill = s.context.state === "danger" ? theme.statusDanger : s.context.state === "warn" ? theme.statusWarning : theme.textStrong
+  const deepRows = [
+    ...s.context.rows.map(([k, v]) => `<div class="kv-row"><span class="kv-k">${esc(k)}</span><span class="kv-v">${esc(v)}</span></div>`),
+    `<div class="divider"></div>`,
+    ...s.context.buckets.map(([k, v]) => `<div class="kv-row"><span class="kv-k">${esc(k)}</span><span class="kv-v">${esc(v)}</span></div>`),
+  ].join("")
+
+  return `
+    <div class="hero-pair">
+      <div class="tile">
+        <div class="tile-hdr">${svgIcon(icons, "tokens", 12, theme.textMuted)}<span>Session total</span></div>
+        <div class="tile-val">${esc(s.total)}</div>
+        <div class="tile-sub">${esc(s.totalSub)}</div>
+      </div>
+      <div class="tile">
+        <div class="tile-hdr">${svgIcon(icons, "cost", 12, theme.textMuted)}<span>Cost</span></div>
+        <div class="tile-val">${esc(s.cost)}</div>
+        <div class="tile-sub">${esc(s.costSub)}</div>
+      </div>
+    </div>
+
+    <div class="section">
+      <div class="sec-hdr"><div class="sec-hdr-left">${svgIcon(icons, "tokens", 13, theme.textMuted)}<span class="sec-title">Token breakdown</span></div></div>
+      <div class="card" style="gap:9px">
+        <div class="seg-bar">${segBar}</div>
+        <div class="legend">${legend}</div>
+      </div>
+    </div>
+
+    <div class="section">
+      <div class="sec-hdr"><div class="sec-hdr-left">${svgIcon(icons, "context", 13, theme.textMuted)}<span class="sec-title">Context window</span></div></div>
+      <div class="card" style="gap:7px">
+        <div class="ctx-top">
+          <div class="big-line">
+            <span class="big-val" style="color:${ctxFill}">${s.context.pct}%</span>
+            <span class="big-sub">used</span>
+          </div>
+          <span class="ctx-ratio">${esc(s.context.measured)} / ${esc(s.context.limit)}</span>
+        </div>
+        <div class="bar-track" style="height:14px;border-radius:4px">
+          <div class="bar-fill" style="width:${s.context.pct}%;background:${ctxFill}"></div>
+          <div class="pace-tick-wrap" style="left:${s.context.compactionPct}%"><span class="pace-gap"></span><span class="pace-tick"></span><span class="pace-gap"></span></div>
+        </div>
+      </div>
+      <div class="card" style="padding:8px 10px;gap:6px">
+        <div class="sec-hdr" style="padding:1px 2px">
+          <div class="sec-hdr-left">
+            ${svgIcon(icons, "context", 12, theme.textMuted)}
+            <span class="sec-title" style="font-size:11.5px">Breakdown</span>
+            <span class="badge subtle">${s.context.buckets.length}</span>
+          </div>
+          <span class="chev">▾</span>
+        </div>
+        <div class="divider"></div>
+        <div class="kv-list">${deepRows}</div>
+      </div>
+    </div>
+  `
+}
+
+function renderStatsBody(theme, icons, palette) {
+  const st = MOCK_DATA.stats
+  const provCards = st.providers.map((p) => {
+    const color = providerColor(p.id, theme, palette)
+    const modelsHtml = p.expanded && p.models ? `
+      <div class="divider" style="margin:3px 0"></div>
+      <div class="models">
+        ${p.models.map((m) => `
+          <div class="model-row">
+            <div class="model-top">
+              <div>
+                <div class="model-name">${esc(m.name)}</div>
+                <div class="card-caption">${esc(m.steps)}</div>
+              </div>
+              <div class="model-nums">
+                <div class="val-strong" style="font-size:10.5px">${esc(m.tokens)}</div>
+                <div class="card-caption">${esc(m.cost)}</div>
+              </div>
+            </div>
+            <div class="mini-track"><div class="mini-fill" style="width:${m.share}%;background:${color}"></div></div>
+          </div>
+        `).join("")}
+      </div>
+    ` : ""
+    return `
+      <div class="card" style="padding:9px 11px;gap:5px">
+        <div class="stat-hdr">
+          <div class="sec-hdr-left">
+            ${svgIcon(icons, "provider-default", 13, color)}
+            <span class="sec-title" style="font-size:11.5px">${esc(p.name)}</span>
+            <span class="pct-faint">${p.share}%</span>
+          </div>
+          <div class="stat-nums">
+            <span class="stat-cost">${esc(p.cost)}</span>
+            <span class="val-strong" style="font-size:11px">${esc(p.tokens)}</span>
+            <span class="chev">${p.expanded ? "▾" : "▸"}</span>
+          </div>
+        </div>
+        <div class="card-caption">${esc(p.meta)}</div>
+        <div class="mini-track" style="height:5px"><div class="mini-fill" style="width:${p.share}%;background:${color}"></div></div>
+        ${modelsHtml}
+      </div>
+    `
+  }).join("")
+
+  return `
+    <div class="source-note">${esc(st.sourceLine)}</div>
+    <div class="hero-pair">
+      <div class="tile">
+        <div class="tile-hdr">${svgIcon(icons, "tokens", 12, theme.textMuted)}<span>Total tokens</span></div>
+        <div class="tile-val">${esc(st.total)}</div>
+        <div class="tile-sub">${esc(st.totalSub)}</div>
+      </div>
+      <div class="tile">
+        <div class="tile-hdr">${svgIcon(icons, "cost", 12, theme.textMuted)}<span>Total cost</span></div>
+        <div class="tile-val">${esc(st.cost)}</div>
+        <div class="tile-sub">${esc(st.costSub)}</div>
+      </div>
+    </div>
+    <div class="section" style="gap:6px">
+      <div class="sec-hdr"><div class="sec-hdr-left">${svgIcon(icons, "tokens", 13, theme.textMuted)}<span class="sec-title">Providers</span></div></div>
+      ${provCards}
+      <div class="card" style="padding:8px 11px;gap:3px">
+        <div class="sec-hdr">
+          <div class="sec-hdr-left">
+            <span class="sec-title" style="font-size:11.5px;color:${theme.textBase}">Inactive providers</span>
+            <span class="badge subtle">${st.inactive.count}</span>
+          </div>
+          <span class="chev">▸</span>
+        </div>
+        <div class="kv-row">
+          <span class="card-caption">${st.inactive.share}% of all-time tokens</span>
+          <span class="stat-nums"><span class="stat-cost">${esc(st.inactive.cost)}</span><span class="kv-v">${esc(st.inactive.tokens)}</span></span>
+        </div>
+      </div>
+    </div>
+  `
+}
+
+function renderOptionsBody(theme, icons, palette, version) {
+  const o = MOCK_DATA.options
+  const switchEl = (on) => `<span class="switch${on ? " on" : ""}"><span class="knob"></span></span>`
+  const labelsHtml = o.providers.map((p, i) => `
+    ${i > 0 ? `<div class="divider"></div>` : ""}
+    <div class="opt-row" style="min-height:19px">
+      <div class="sec-hdr-left" style="gap:7px">
+        ${svgIcon(icons, "provider-default", 13, providerColor(p.id, theme, palette))}
+        <span class="opt-title">${esc(p.name)}</span>
+        <span class="badge subtle">${esc(p.sub)}</span>
+      </div>
+      <span class="btn ghost" style="padding:1px 6px">Edit</span>
+    </div>
+  `).join("")
+
+  return `
+    <div class="section">
+      <div class="sec-hdr"><span class="sec-title">Keys &amp; sources</span></div>
+      <div class="card" style="padding:7px 10px;gap:4px">
+        <div class="opt-row">
+          <div class="sec-hdr-left" style="gap:7px">
+            ${svgIcon(icons, "provider-default", 14, providerColor("deepseek", theme, palette))}
+            <div>
+              <div class="opt-title bold">DeepSeek balance</div>
+              <div class="card-caption">${esc(o.deepseekStatus)}</div>
+            </div>
+          </div>
+          <div class="btn-group">
+            <span class="btn ghost">Update key</span>
+            <span class="btn ghost">Remove</span>
+          </div>
+        </div>
+        <div class="card-caption">Stored encrypted in your OS keychain / credential store.</div>
+      </div>
+      <div class="card" style="padding:7px 10px;gap:4px">
+        <div class="opt-row">
+          <div class="sec-hdr-left" style="gap:7px">
+            ${svgIcon(icons, "provider-default", 14, theme.textMuted)}
+            <div>
+              <div class="opt-title bold">HTTP quota source</div>
+              <div class="card-caption">${esc(o.customHost)}</div>
+            </div>
+          </div>
+          <div class="btn-group">
+            <span class="btn ghost">Edit</span>
+            <span class="btn ghost">Remove</span>
+          </div>
+        </div>
+        <div class="card-caption">Optional HTTPS T3 Code v1 quota JSON endpoint.</div>
+      </div>
+    </div>
+
+    <div class="section">
+      <div class="sec-hdr"><span class="sec-title">Display</span></div>
+      <div class="card" style="padding:7px 10px;gap:5px">
+        <div class="opt-row"><div><div class="opt-title">Header pill</div><div class="card-caption">Show live session total in top bar</div></div>${switchEl(true)}</div>
+        <div class="divider"></div>
+        <div class="opt-row"><div><div class="opt-title">Message footer</div><div class="card-caption">Show token count under replies</div></div>${switchEl(true)}</div>
+        <div class="divider"></div>
+        <div class="opt-row"><div><div class="opt-title">Hide $0.00</div><div class="card-caption">Suppress zero cost outside tooltips</div></div>${switchEl(false)}</div>
+        <div class="divider"></div>
+        <div class="opt-row"><div><div class="opt-title">Token estimates</div><div class="card-caption">Show ~tokens left on Limits cards</div></div>${switchEl(true)}</div>
+        <div class="divider"></div>
+        <div class="opt-row">
+          <div class="opt-title">Thousands separator</div>
+          <div class="seg-mini"><span>1.000</span><span class="active">1,000</span></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="section">
+      <div class="sec-hdr"><span class="sec-title">Data &amp; refresh</span></div>
+      <div class="card" style="padding:7px 10px">
+        <div class="opt-row">
+          <div><div class="opt-title">Auto-refresh</div><div class="card-caption">While panel is open</div></div>
+          <div class="seg-mini"><span class="active">1m</span><span>5m</span><span>Off</span></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="section">
+      <div class="sec-hdr"><span class="sec-title">Provider labels</span></div>
+      <div class="card" style="padding:6px 10px;gap:4px">${labelsHtml}</div>
+    </div>
+
+    <div class="section">
+      <div class="sec-hdr"><span class="sec-title">About</span></div>
+      <div class="card" style="padding:7px 10px;gap:2px">
+        <div class="opt-title bold">Token Tracker v${esc(version)}</div>
+        <div class="card-caption">No telemetry or transcript uploads.</div>
+      </div>
+    </div>
+  `
+}
+
+function panelCssVars(t) {
+  return [
+    `--bg-base:${t.bgBase}`,
+    `--bg-panel:${t.bgPanel}`,
+    `--surface-1:${t.surface1}`,
+    `--surface-2:${t.surface2}`,
+    `--border-weak:${t.borderWeak}`,
+    `--border-strong:${t.borderStrong}`,
+    `--text-strong:${t.textStrong}`,
+    `--text-base:${t.textBase}`,
+    `--text-weak:${t.textWeak}`,
+    `--text-muted:${t.textMuted}`,
+    `--text-faint:${t.textFaint}`,
+    `--accent:${t.accent}`,
+    `--status-success:${t.statusSuccess}`,
+    `--status-info:${t.statusInfo}`,
+    `--status-warning:${t.statusWarning}`,
+    `--status-danger:${t.statusDanger}`,
+  ].join(";")
+}
+
+function renderPanelHtml(tab, theme, icons, palette, version, extraStyle = "", extraClass = "") {
+  let body = ""
+  if (tab === "limits") body = renderLimitsBody(theme, icons, palette)
+  else if (tab === "session") body = renderSessionBody(theme, icons)
+  else if (tab === "stats") body = renderStatsBody(theme, icons, palette)
+  else body = renderOptionsBody(theme, icons, palette, version)
+
+  return `
+    <div class="panel ${extraClass}" style="${panelCssVars(theme)};${extraStyle}">
+      <div class="panel-chrome">
+        <div class="panel-tab-active">
+          ${svgIcon(icons, "context", 12, theme.textMuted)}
+          <span>Token Tracker</span>
+          <span class="chrome-x">×</span>
+        </div>
+      </div>
+      <div class="panel-body">
+        ${tabBarHtml(tab, theme)}
+        <div class="panel-scroll ${tab === "limits" ? "gap-limits" : ""}">
+          ${body}
+        </div>
+      </div>
+    </div>
+  `
+}
+
+const SHARED_CSS = `
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Inter", system-ui, sans-serif;
+    font-variant-numeric: tabular-nums;
+    -webkit-font-smoothing: antialiased;
+    overflow: hidden;
+  }
+  .stage {
+    position: relative;
+    overflow: hidden;
+  }
+  .panel {
+    width: ${HERO_LAYOUT.panelWidth}px;
+    height: ${HERO_LAYOUT.panelHeight}px;
+    background: var(--bg-panel);
+    border: 1px solid var(--border-strong);
+    border-radius: 12px;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    color: var(--text-base);
+  }
+  .fanned {
+    position: absolute;
+    transform-origin: center 65%;
+    box-shadow:
+      0 26px 52px -12px rgba(0, 0, 0, 0.55),
+      0 10px 22px -6px rgba(0, 0, 0, 0.35),
+      0 0 0 1px rgba(255, 255, 255, 0.04) inset;
+  }
+  .panel-chrome {
+    height: 36px;
+    padding: 0 12px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    background: var(--bg-base);
+    border-bottom: 1px solid var(--border-weak);
+    flex-shrink: 0;
+  }
+  .panel-tab-active {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 11.5px;
+    font-weight: 500;
+    color: var(--text-strong);
+    background: var(--surface-1);
+    border: 1px solid var(--border-weak);
+    border-radius: 6px;
+    padding: 4px 8px;
+  }
+  .chrome-x { color: var(--text-faint); font-size: 12px; margin-left: 2px; }
+  .panel-body {
+    padding: 10px 12px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    flex: 1;
+    min-height: 0;
+    overflow: hidden;
+  }
+  .topbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+  .tabs {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    background: var(--surface-1);
+    border: 1px solid var(--border-weak);
+    border-radius: 7px;
+    padding: 2px;
+  }
+  .tab {
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--text-muted);
+    padding: 3px 8px;
+    border-radius: 5px;
+  }
+  .tab.active {
+    color: var(--text-strong);
+    background: var(--surface-2);
+    font-weight: 600;
+  }
+  .topbar-right { display: inline-flex; align-items: center; gap: 5px; }
+  .refresh-btn { font-size: 13px; color: var(--text-muted); padding: 0 3px; }
+  .panel-scroll {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    flex: 1;
+    min-height: 0;
+    overflow: hidden;
+  }
+  .panel-scroll.gap-limits { gap: 7px; }
+  .card-limit { padding: 5px 10px; gap: 2px; }
+  .card-limit .tok-1, .card-limit .tok-2 { font-size: 9px; line-height: 11px; }
+  .section { display: flex; flex-direction: column; gap: 4px; }
+  .sec-hdr {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
+  .sec-hdr-left { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+  .sec-title { font-size: 12px; font-weight: 600; color: var(--text-strong); white-space: nowrap; }
+  .badge {
+    font-size: 9.5px;
+    font-weight: 500;
+    padding: 1px 6px;
+    border-radius: 5px;
+    line-height: 14px;
+    white-space: nowrap;
+  }
+  .badge.subtle {
+    background: var(--surface-2);
+    color: var(--text-muted);
+    border: 1px solid var(--border-weak);
+  }
+  .card {
+    background: var(--surface-1);
+    border: 1px solid var(--border-weak);
+    border-radius: 8px;
+    padding: 8px 11px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .quota-row { display: flex; align-items: center; gap: 10px; }
+  .quota-left { width: 88px; flex-shrink: 0; display: flex; flex-direction: column; gap: 1px; }
+  .quota-bar-col { flex: 1; min-width: 0; }
+  .card-label { font-size: 10.5px; color: var(--text-weak); }
+  .card-caption { font-size: 9.5px; color: var(--text-faint); line-height: 1.25; }
+  .big-line { display: flex; align-items: baseline; gap: 3px; }
+  .big-val { font-size: 18px; font-weight: 650; color: var(--text-strong); letter-spacing: -0.02em; }
+  .big-sub { font-size: 9.5px; color: var(--text-faint); }
+  .bar-track {
+    position: relative;
+    width: 100%;
+    background: var(--bg-base);
+    border-radius: 6px;
+    overflow: hidden;
+  }
+  .bar-fill { position: absolute; left: 0; top: 0; bottom: 0; }
+  .pace-tick-wrap {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    transform: translateX(-50%);
+    display: flex;
+    align-items: stretch;
+  }
+  .pace-gap { width: 1px; background: var(--bg-base); }
+  .pace-tick { width: 2px; background: var(--text-strong); }
+  .reset-pill {
+    position: absolute;
+    right: 5px;
+    bottom: 4px;
+    font-size: 9.5px;
+    color: var(--text-base);
+    background: var(--bg-base);
+    border-radius: 4px;
+    padding: 2px 5px;
+    line-height: 12px;
+    white-space: nowrap;
+  }
+  .token-lines { display: flex; flex-direction: column; gap: 1px; }
+  .tok-1 { font-size: 9.5px; color: var(--text-muted); }
+  .tok-2 { font-size: 9px; color: var(--text-faint); }
+  .wallet-row { display: flex; align-items: flex-end; justify-content: space-between; gap: 8px; }
+  .wallet-meta { text-align: right; display: flex; flex-direction: column; gap: 1px; }
+  .caption-line { font-size: 9.5px; color: var(--text-faint); white-space: nowrap; }
+
+  .hero-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .tile {
+    background: var(--surface-1);
+    border: 1px solid var(--border-weak);
+    border-radius: 8px;
+    padding: 9px 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+  .tile-hdr { display: inline-flex; align-items: center; gap: 5px; font-size: 10.5px; font-weight: 600; color: var(--text-muted); }
+  .tile-val { font-size: 16px; font-weight: 650; color: var(--text-strong); letter-spacing: -0.02em; }
+  .tile-sub { font-size: 9.5px; color: var(--text-faint); }
+
+  .seg-bar {
+    height: 8px;
+    width: 100%;
+    border-radius: 4px;
+    overflow: hidden;
+    display: flex;
+    gap: 1.5px;
+    background: var(--bg-base);
+  }
+  .legend { display: flex; flex-direction: column; gap: 6px; }
+  .legend-row { display: flex; align-items: center; justify-content: space-between; font-size: 11px; }
+  .legend-left { display: inline-flex; align-items: center; gap: 7px; color: var(--text-base); }
+  .legend-right { display: inline-flex; align-items: center; gap: 8px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
+  .pct-faint { font-size: 9.5px; color: var(--text-faint); }
+  .val-strong { font-size: 11px; font-weight: 600; color: var(--text-strong); }
+
+  .ctx-top { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+  .ctx-ratio { font-size: 10.5px; color: var(--text-muted); }
+  .divider { height: 1px; background: var(--border-weak); width: 100%; }
+  .kv-list { display: flex; flex-direction: column; gap: 5px; padding: 1px 2px; }
+  .kv-row { display: flex; align-items: center; justify-content: space-between; font-size: 10.5px; gap: 8px; }
+  .kv-k { color: var(--text-weak); }
+  .kv-v { color: var(--text-base); }
+  .chev { font-size: 10.5px; color: var(--text-muted); }
+
+  .source-note { font-size: 10px; color: var(--text-faint); }
+  .stat-hdr { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+  .stat-nums { display: inline-flex; align-items: center; gap: 6px; }
+  .stat-cost { font-size: 9.5px; color: var(--text-muted); }
+  .mini-track { height: 3.5px; width: 100%; border-radius: 3px; background: var(--bg-base); overflow: hidden; }
+  .mini-fill { height: 100%; border-radius: 3px; }
+  .models { display: flex; flex-direction: column; gap: 6px; }
+  .model-row { display: flex; flex-direction: column; gap: 3px; }
+  .model-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+  .model-name { font-size: 10.5px; font-weight: 600; color: var(--text-base); }
+  .model-nums { text-align: right; }
+
+  .opt-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .opt-title { font-size: 11px; color: var(--text-base); }
+  .opt-title.bold { font-weight: 600; color: var(--text-strong); }
+  .btn-group { display: inline-flex; align-items: center; gap: 4px; }
+  .btn { font-size: 10px; font-weight: 500; padding: 2px 7px; border-radius: 5px; }
+  .btn.ghost { color: var(--text-muted); background: var(--surface-2); border: 1px solid var(--border-weak); }
+  .switch {
+    width: 28px;
+    height: 16px;
+    border-radius: 99px;
+    background: var(--surface-2);
+    border: 1px solid var(--border-strong);
+    position: relative;
+    flex-shrink: 0;
+  }
+  .switch.on { background: var(--accent); border-color: var(--accent); }
+  .knob {
+    position: absolute;
+    width: 11px;
+    height: 11px;
+    border-radius: 50%;
+    background: var(--text-strong);
+    top: 1.5px;
+    left: 2px;
+  }
+  .switch.on .knob { left: 13px; background: var(--bg-base); }
+  .seg-mini {
+    display: inline-flex;
+    align-items: center;
+    gap: 1px;
+    background: var(--bg-base);
+    border: 1px solid var(--border-weak);
+    border-radius: 6px;
+    padding: 2px;
+    font-size: 9.5px;
+    color: var(--text-muted);
+  }
+  .seg-mini span { padding: 2px 6px; border-radius: 4px; }
+  .seg-mini span.active { background: var(--surface-2); color: var(--text-strong); font-weight: 600; }
+`
+
+function buildHeroDocument(themeKeys, icons, palette, version, bgMode) {
+  const bgCss = bgMode === "dark" ? "#0d1117" : bgMode === "light" ? "#f6f8fa" : "transparent"
+  const cards = HERO_LAYOUT.windows.map((w, i) => {
+    const theme = THEMES[themeKeys[i]] || THEMES["tokyo-night"]
+    const style = `left:${w.x}px;top:${w.y}px;transform:rotate(${w.rotate}deg);z-index:${w.z}`
+    return renderPanelHtml(w.tab, theme, icons, palette, version, style, "fanned")
+  }).join("\n")
+  return `<!doctype html>
+<html>
+<head>
+<meta charset="utf-8" />
+<style>${SHARED_CSS}</style>
+</head>
+<body style="background:${bgCss};width:${HERO_LAYOUT.width}px;height:${HERO_LAYOUT.height}px">
+  <div class="stage" style="width:${HERO_LAYOUT.width}px;height:${HERO_LAYOUT.height}px;background:${bgCss}">
+    ${cards}
+  </div>
+</body>
+</html>`
+}
+
+function buildSingleTabDocument(tab, themeKey, icons, palette, version, bgMode) {
+  const theme = THEMES[themeKey] || THEMES["tokyo-night"]
+  const bgCss = bgMode === "dark" ? "#0d1117" : bgMode === "light" ? "#f6f8fa" : "transparent"
+  return `<!doctype html>
+<html>
+<head>
+<meta charset="utf-8" />
+<style>${SHARED_CSS}</style>
+</head>
+<body style="background:${bgCss};width:${HERO_LAYOUT.panelWidth + 24}px;height:${HERO_LAYOUT.panelHeight + 24}px;padding:12px">
+  ${renderPanelHtml(tab, theme, icons, palette, version)}
+</body>
+</html>`
+}
+
+// ── Browser discovery & headless screenshot ─────────────────────────────────
+function findBrowser() {
+  const candidates = process.platform === "win32"
+    ? [
+        "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+        "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
+        "C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe",
+        "C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe",
+      ]
+    : process.platform === "darwin"
+      ? [
+          "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+          "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+          "/Applications/Chromium.app/Contents/MacOS/Chromium",
+        ]
+      : ["google-chrome", "chromium", "chromium-browser", "microsoft-edge"]
+
+  for (const c of candidates) {
+    if (c.includes("/") || c.includes("\\")) {
+      if (fs.existsSync(c)) return c
+    } else {
+      const r = spawnSync("which", [c], { encoding: "utf8" })
+      if (r.status === 0 && r.stdout.trim()) return r.stdout.trim()
+    }
+  }
+  throw new Error("Could not find Chrome, Edge, or Chromium for headless screenshot capture.")
+}
+
+function captureHtml(browser, html, outPng, width, height, scale) {
+  fs.mkdirSync(path.dirname(outPng), { recursive: true })
+  const tmpHtml = path.join(os.tmpdir(), `token-tracker-shot-${process.pid}-${Date.now()}.html`)
+  const tmpProfile = path.join(os.tmpdir(), `token-tracker-profile-${process.pid}-${Date.now()}`)
+  fs.writeFileSync(tmpHtml, html, "utf8")
+  try {
+    const fileUrl = `file:///${tmpHtml.replaceAll("\\", "/")}`
+    const args = [
+      "--headless=new",
+      "--disable-gpu",
+      "--no-sandbox",
+      "--hide-scrollbars",
+      `--user-data-dir=${tmpProfile}`,
+      `--force-device-scale-factor=${scale}`,
+      `--window-size=${width},${height}`,
+      "--default-background-color=00000000",
+      "--virtual-time-budget=1000",
+      `--screenshot=${outPng}`,
+      fileUrl,
+    ]
+    const res = spawnSync(browser, args, { encoding: "utf8" })
+    if (res.status !== 0 || !fs.existsSync(outPng)) {
+      throw new Error(`Headless capture failed (exit ${res.status}): ${res.stderr || res.stdout}`)
+    }
+  } finally {
+    fs.rmSync(tmpHtml, { force: true })
+    fs.rmSync(tmpProfile, { recursive: true, force: true })
+  }
+}
+
+// ── Main ────────────────────────────────────────────────────────────────────
+const opts = parseArgs(process.argv.slice(2))
+const icons = readIcons()
+const version = readVersion()
+const palette = readProviderColors()
+const browser = findBrowser()
+
+for (const t of opts.themes) {
+  if (!THEMES[t]) {
+    throw new Error(`Unknown theme "${t}". Available: ${Object.keys(THEMES).join(", ")}`)
+  }
+}
+
+const heroHtml = buildHeroDocument(opts.themes, icons, palette, version, opts.bg)
+if (opts.html) {
+  fs.mkdirSync(path.dirname(opts.html), { recursive: true })
+  fs.writeFileSync(opts.html, heroHtml, "utf8")
+  console.log(`Saved HTML preview: ${opts.html}`)
+}
+
+captureHtml(browser, heroHtml, opts.out, HERO_LAYOUT.width, HERO_LAYOUT.height, opts.scale)
+console.log(`Generated hero screenshot: ${opts.out} (${HERO_LAYOUT.width * opts.scale}x${HERO_LAYOUT.height * opts.scale})`)
+
+if (opts.tabs) {
+  const dir = path.dirname(opts.out)
+  for (let i = 0; i < HERO_LAYOUT.windows.length; i += 1) {
+    const tab = HERO_LAYOUT.windows[i].tab
+    const themeKey = opts.themes[i] || opts.themes[0]
+    const outTab = path.join(dir, `${tab}.png`)
+    const tabHtml = buildSingleTabDocument(tab, themeKey, icons, palette, version, opts.bg)
+    captureHtml(browser, tabHtml, outTab, HERO_LAYOUT.panelWidth + 24, HERO_LAYOUT.panelHeight + 24, opts.scale)
+    console.log(`Generated tab screenshot: ${outTab}`)
+  }
+}

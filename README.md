@@ -1,20 +1,18 @@
+<!-- Future logo goes here -->
+
 # Token Tracker
 
-An OpenCode Rune Desktop plugin (GUI contract `1.22`) for session tokens, context window usage, provider rate limits, wallet balances, and local OpenCode stats.
+<p align="center">
+  <img src="docs/screenshots/hero.png" alt="Token Tracker showing Limits, Session, Stats, and Options across four OpenCode themes" width="100%">
+</p>
 
-## Screenshots
+<p align="center">
+  An OpenCode Rune Desktop plugin (GUI contract <code>1.22</code>) for session tokens, context window usage, provider rate limits, wallet balances, and local OpenCode stats.
+</p>
 
-| Limits | Session |
-| --- | --- |
-| <img src="docs/screenshots/limits.png" alt="Limits tab with provider quota cards and wallet balance" width="360"> | <img src="docs/screenshots/session.png" alt="Session tab with token breakdown and context window" width="360"> |
-
-| Stats | Options |
-| --- | --- |
-| <img src="docs/screenshots/stats.png" alt="Stats tab with provider usage totals" width="360"> | <img src="docs/screenshots/options.png" alt="Options tab with keys, display settings, and provider labels" width="360"> |
-
-| Message footer | Header pill |
-| --- | --- |
-| <img src="docs/screenshots/message-footer.png" alt="Per-message token usage and price below a model message" width="360"> | <img src="docs/screenshots/header-pill.png" alt="Token Tracker header pill as a separate button next to Rune's built-in usage indicator" width="360"> |
+<p align="center">
+  <sub>Regenerate the hero image anytime with <code>node scripts/generate-hero.mjs</code>.</sub>
+</p>
 
 ## Features
 

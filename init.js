@@ -14,6 +14,7 @@ const CTX_EXPANDED_STORE = "contextDetailsOpen"
 const SHOW_HEADER_PILL_STORE = "showHeaderPill"
 const SHOW_FOOTER_STORE = "showMessageFooter"
 const HIDE_ZERO_COST_STORE = "hideZeroCost"
+const SHOW_TOKEN_ESTIMATES_STORE = "showTokenEstimates"
 const NUMBER_SEP_STORE = "numberSeparator"
 const REFRESH_MIN_STORE = "refreshIntervalMin"
 const PLAN_LABELS_STORE = "planLabels"
@@ -50,10 +51,9 @@ const SECTION_LABEL = Object.freeze({
   weight: "semibold",
   color: "text-muted",
 })
-const VALUE_MONO = Object.freeze({
+const VALUE_TABULAR = Object.freeze({
   size: 12,
   color: "text-base",
-  mono: true,
   tabular: true,
 })
 const CAPTION = Object.freeze({
@@ -61,10 +61,9 @@ const CAPTION = Object.freeze({
   color: "text-faint",
   wrap: true,
 })
-const CAPTION_MONO = Object.freeze({
+const CAPTION_TABULAR = Object.freeze({
   size: 10,
   color: "text-faint",
-  mono: true,
   tabular: true,
   wrap: true,
 })
@@ -117,29 +116,40 @@ const BUCKET_LABELS = Object.freeze({
   chat: "Conversation",
 })
 
+const hexColor = (hex) => (typeof ui.hex === "function" ? ui.hex(hex) : hex)
+
 function providerTone(kind, isDark) {
-  const dark = {
-    opencode: { fill: "#3c5454", track: "bg-base", marker: "text-strong", accent: "#6aa3a3" },
-    agy: { fill: "#4f4c75", track: "bg-base", marker: "text-strong", accent: "#8c87cc" },
-    deepseek: { fill: "#3c5270", track: "bg-base", marker: "text-strong", accent: "#6d96cc" },
-    claude: { fill: "#634133", track: "bg-base", marker: "text-strong", accent: "#bd7c60" },
-    codex: { fill: "#52525b", track: "bg-base", marker: "text-strong", accent: "#a1a1aa" },
-    warn: { fill: "status-warning", track: "bg-base", marker: "text-strong", accent: "status-warning" },
-    danger: { fill: "status-danger", track: "bg-base", marker: "text-strong", accent: "status-danger" },
+  const codex = { fill: "text-strong", track: "bg-base", marker: "text-strong", accent: "text-strong" }
+  const warn = { fill: "status-warning", track: "bg-base", marker: "text-strong", accent: "status-warning" }
+  const danger = { fill: "status-danger", track: "bg-base", marker: "text-strong", accent: "status-danger" }
+  const claudeHex = hexColor("#d97757")
+  const opencodeHex = hexColor("#5b9bbd")
+  const agyHex = hexColor("#8c7bd1")
+  const grokHex = hexColor(isDark ? "#a1a1aa" : "#52525b")
+  const cursorHex = hexColor("#8b8b8b")
+  const piHex = hexColor("#4d9f8a")
+  const museHex = hexColor("#0866ff")
+  const deepseekHex = hexColor(isDark ? "#5c82d6" : "#3d63b8")
+  const mistralHex = hexColor(isDark ? "#e8a838" : "#c88412")
+
+  const map = {
+    codex,
+    claude: { fill: claudeHex, track: "bg-base", marker: "text-strong", accent: claudeHex },
+    anthropic: { fill: claudeHex, track: "bg-base", marker: "text-strong", accent: claudeHex },
+    opencode: { fill: opencodeHex, track: "bg-base", marker: "text-strong", accent: opencodeHex },
+    agy: { fill: agyHex, track: "bg-base", marker: "text-strong", accent: agyHex },
+    google: { fill: agyHex, track: "bg-base", marker: "text-strong", accent: agyHex },
+    grok: { fill: grokHex, track: "bg-base", marker: "text-strong", accent: grokHex },
+    xai: { fill: grokHex, track: "bg-base", marker: "text-strong", accent: grokHex },
+    cursor: { fill: cursorHex, track: "bg-base", marker: "text-strong", accent: cursorHex },
+    pi: { fill: piHex, track: "bg-base", marker: "text-strong", accent: piHex },
+    muse: { fill: museHex, track: "bg-base", marker: "text-strong", accent: museHex },
+    deepseek: { fill: deepseekHex, track: "bg-base", marker: "text-strong", accent: deepseekHex },
+    mistral: { fill: mistralHex, track: "bg-base", marker: "text-strong", accent: mistralHex },
+    warn,
+    danger,
   }
-  const light = {
-    opencode: { fill: "#5f8a8a", track: "bg-base", marker: "text-strong", accent: "#3f7070" },
-    agy: { fill: "#716ca6", track: "bg-base", marker: "text-strong", accent: "#534e8c" },
-    deepseek: { fill: "#5879a6", track: "bg-base", marker: "text-strong", accent: "#3a5c8a" },
-    claude: { fill: "#a46f58", track: "bg-base", marker: "text-strong", accent: "#87533d" },
-    codex: { fill: "#71717a", track: "bg-base", marker: "text-strong", accent: "#52525b" },
-    warn: { fill: "status-warning", track: "bg-base", marker: "text-strong", accent: "status-warning" },
-    danger: { fill: "status-danger", track: "bg-base", marker: "text-strong", accent: "status-danger" },
-  }
-  const set = isDark ? dark : light
-  if (kind === "google") return set.agy
-  if (kind === "anthropic") return set.claude
-  return set[kind] || set.codex
+  return map[kind] || codex
 }
 
 function guessProviderKind(name) {
@@ -658,6 +668,15 @@ function formatAge(ts) {
   return `${Math.floor(secs / 60)}m ago`
 }
 
+function formatRefreshAge(ts, now) {
+  if (!ts) return null
+  const secs = Math.max(0, Math.floor(((now != null ? now : Date.now()) - ts) / 1000))
+  if (secs < 10) return "Live"
+  if (secs < 60) return `${secs}s`
+  if (secs < 3600) return `${Math.floor(secs / 60)}m`
+  return `${Math.floor(secs / 3600)}h`
+}
+
 function windowLabel(windowKey, fallback) {
   const key = String(windowKey || "").toLowerCase()
   if (key === "5h" || key === "rolling" || key === "session") return "Session"
@@ -880,6 +899,7 @@ function parseCustomQuota(json) {
   return accounts.map((acc, idx) => ({
     id: String((acc && acc.id) || `account-${idx}`),
     label: String((acc && (acc.label || acc.providerInstanceId)) || `Account ${idx + 1}`).slice(0, 64),
+    plan: String((acc && (acc.plan || acc.badge)) || "").trim().slice(0, 32),
     windows: (Array.isArray(acc && acc.windows) ? acc.windows : []).slice(0, 16).map((w, wi) => {
       const usedRaw = finiteOrNull(w && w.usedPercent)
       const remRaw = finiteOrNull(w && w.remainingPercent)
@@ -1144,7 +1164,11 @@ function t3Bar(remainPct, kind, isDark, options) {
             },
             [
               ui.box({ h: "full", grow: pacePct }),
-              ui.box({ w: 2, h: "full", fill: tone.marker }),
+              ui.row({ w: 4, h: "full", gap: 0 }, [
+                ui.box({ w: 1, h: "full", fill: tone.track }),
+                ui.box({ w: 2, h: "full", fill: tone.marker }),
+                ui.box({ w: 1, h: "full", fill: tone.track }),
+              ]),
               ui.box({ h: "full", grow: 100 - pacePct }),
             ],
           )
@@ -1162,7 +1186,6 @@ function t3Bar(remainPct, kind, isDark, options) {
               ui.text(resetText, {
                 size: 10,
                 color: "text-base",
-                mono: true,
                 tabular: true,
                 noWrap: true,
               }),
@@ -1202,10 +1225,10 @@ function quotaCard(key, label, remainPct, windowKey, resetsAt, options) {
   const tokenNode = tokenText
     ? tokenSubText
       ? ui.col({ w: "full", gap: 2 }, [
-          ui.text(tokenText, { size: 10, color: "text-muted", mono: true, tabular: true, noWrap: true, truncate: true }),
-          ui.text(tokenSubText, { size: 10, color: "text-faint", mono: true, tabular: true, noWrap: true, truncate: true }),
+          ui.text(tokenText, { size: 10, color: "text-muted", tabular: true, noWrap: true, truncate: true }),
+          ui.text(tokenSubText, { size: 10, color: "text-faint", tabular: true, noWrap: true, truncate: true }),
         ])
-      : ui.text(tokenText, { size: 10, color: "text-muted", mono: true, tabular: true, noWrap: true, truncate: true })
+      : ui.text(tokenText, { size: 10, color: "text-muted", tabular: true, noWrap: true, truncate: true })
     : null
 
   if (stacked) {
@@ -1227,7 +1250,7 @@ function quotaCard(key, label, remainPct, windowKey, resetsAt, options) {
             ]),
           ]),
           resetText
-            ? ui.text(resetText, { size: 10, color: "text-muted", mono: true, tabular: true, noWrap: true, pb: 3 })
+            ? ui.text(resetText, { size: 10, color: "text-muted", tabular: true, noWrap: true, pb: 3 })
             : null,
         ]),
         t3Bar(pct, kind, isDark, {
@@ -1307,13 +1330,12 @@ function breakdownLegendRow(key, label, value, total, color) {
     ]),
     ui.row({ gap: 8, align: "center", shrink: false }, [
       total > 0 && value > 0
-        ? ui.text(`${Math.round(share)}%`, { size: 10, color: "text-faint", mono: true, tabular: true, noWrap: true })
+        ? ui.text(`${Math.round(share)}%`, { size: 10, color: "text-faint", tabular: true, noWrap: true })
         : null,
       ui.text(exact(value), {
         size: 12,
         weight: value > 0 ? "semibold" : "regular",
         color: value > 0 ? "text-strong" : "text-faint",
-        mono: true,
         tabular: true,
         noWrap: true,
       }),
@@ -1329,8 +1351,8 @@ function heroStatPair(key, leftTitle, leftIcon, leftValue, leftSub, rightTitle, 
           ui.icon(leftIcon, { size: 12, color: "text-muted", shrink: false }),
           ui.text(leftTitle, SECTION_LABEL),
         ]),
-        ui.text(leftValue, { size: 17, weight: "semibold", color: "text-strong", mono: true, tabular: true, truncate: true }),
-        leftSub ? ui.text(leftSub, CAPTION_MONO) : null,
+        ui.text(leftValue, { size: 17, weight: "semibold", color: "text-strong", tabular: true, truncate: true }),
+        leftSub ? ui.text(leftSub, CAPTION_TABULAR) : null,
       ]),
     ]),
     ui.frame(STAT_TILE_FRAME, { direction: "col" }, [
@@ -1339,8 +1361,8 @@ function heroStatPair(key, leftTitle, leftIcon, leftValue, leftSub, rightTitle, 
           ui.icon(rightIcon, { size: 12, color: "text-muted", shrink: false }),
           ui.text(rightTitle, SECTION_LABEL),
         ]),
-        ui.text(rightValue, { size: 17, weight: "semibold", color: "text-strong", mono: true, tabular: true, truncate: true }),
-        rightSub ? ui.text(rightSub, CAPTION_MONO) : null,
+        ui.text(rightValue, { size: 17, weight: "semibold", color: "text-strong", tabular: true, truncate: true }),
+        rightSub ? ui.text(rightSub, CAPTION_TABULAR) : null,
       ]),
     ]),
   ])
@@ -1349,7 +1371,7 @@ function heroStatPair(key, leftTitle, leftIcon, leftValue, leftSub, rightTitle, 
 function compactRow(key, label, value, valueColor) {
   return ui.row({ key, w: "full", justify: "between", align: "center", gap: 10 }, [
     ui.text(label, { size: 11, color: "text-weak", grow: 1, minW: 0, truncate: true }),
-    ui.text(value, { ...VALUE_MONO, size: 11, color: valueColor || "text-base", shrink: false, noWrap: true }),
+    ui.text(value, { ...VALUE_TABULAR, size: 11, color: valueColor || "text-base", shrink: false, noWrap: true }),
   ])
 }
 
@@ -1397,6 +1419,7 @@ module.exports = plugin.defineWindow((ctx) => {
   const showHeaderPillStore = Store ? Store.Value(SHOW_HEADER_PILL_STORE, true) : null
   const showFooterStore = Store ? Store.Value(SHOW_FOOTER_STORE, true) : null
   const hideZeroCostStore = Store ? Store.Value(HIDE_ZERO_COST_STORE, true) : null
+  const showTokenEstimatesStore = Store ? Store.Value(SHOW_TOKEN_ESTIMATES_STORE, true) : null
   const numberSepStore = Store ? Store.Value(NUMBER_SEP_STORE, detectDefaultNumberSep()) : null
   const refreshMinStore = Store ? Store.Value(REFRESH_MIN_STORE, 1) : null
   const planLabelsStore = Store ? Store.Value(PLAN_LABELS_STORE, "{}") : null
@@ -1415,6 +1438,7 @@ module.exports = plugin.defineWindow((ctx) => {
   let showHeaderPillFallback = true
   let showFooterFallback = true
   let hideZeroCostFallback = true
+  let showTokenEstimatesFallback = true
   let numberSepFallback = detectDefaultNumberSep()
   let refreshMinFallback = 1
   let planLabelsFallback = "{}"
@@ -1597,11 +1621,13 @@ module.exports = plugin.defineWindow((ctx) => {
   }
 
   function quotaTokenOptionsFor(capKey, localUsage, usedPct, resetsAt) {
+    const showEstimates = getShowTokenEstimates()
     const isObj = localUsage && typeof localUsage === "object"
     const used = finiteOrNull(isObj ? localUsage.uncached : localUsage)
     const totalUsed = finiteOrNull(isObj ? localUsage.total : null)
     const pct = finiteOrNull(usedPct)
     if (used == null) {
+      if (!showEstimates) return {}
       return {
         tokenText: "Calculating tokens...",
         tokenHelp: "Waiting for local uncached token usage (excludes cache reads) and the provider percentage to calculate the estimated maximum.\nLocal usage only; other devices and web chats are not included.",
@@ -1609,6 +1635,7 @@ module.exports = plugin.defineWindow((ctx) => {
     }
     const estimate = estimateQuotaTokens(used, pct, totalUsed)
     if (estimate) saveQuotaTokenCap(capKey, estimate.rawTotal, pct, resetsAt)
+    if (!showEstimates) return {}
     const cap = computeQuotaCap(readQuotaTokenCaps()[capKey])
     if (cap != null) {
       const displayMax = Math.max(cap.total, used)
@@ -1711,6 +1738,16 @@ module.exports = plugin.defineWindow((ctx) => {
     else hideZeroCostFallback = next
     changed.Fire()
     streamChanged.Fire()
+  }
+  function getShowTokenEstimates() {
+    const val = showTokenEstimatesStore ? showTokenEstimatesStore.Get() : showTokenEstimatesFallback
+    return val !== false
+  }
+  function setShowTokenEstimates(v) {
+    const next = Boolean(v)
+    if (showTokenEstimatesStore) showTokenEstimatesStore.Set(next)
+    else showTokenEstimatesFallback = next
+    changed.Fire()
   }
   function getNumberSep() {
     const val = numberSepStore ? numberSepStore.Get() : numberSepFallback
@@ -1872,7 +1909,9 @@ module.exports = plugin.defineWindow((ctx) => {
   function themeKey() {
     try {
       const cur = Theme && typeof Theme.Current === "function" ? Theme.Current() : null
-      return `${cur && cur.id ? cur.id : "default"}:${isDarkTheme() ? "d" : "l"}`
+      const sans = Theme && typeof Theme.Font === "function" ? Theme.Font("sans") : ""
+      const mono = Theme && typeof Theme.Font === "function" ? Theme.Font("mono") : ""
+      return `${cur && cur.id ? cur.id : "default"}:${isDarkTheme() ? "d" : "l"}:${sans}:${mono}`
     } catch {
       return isDarkTheme() ? "d" : "l"
     }
@@ -2525,7 +2564,7 @@ module.exports = plugin.defineWindow((ctx) => {
         "hdr-ds",
         dsTitle,
         "deepseek",
-        ds.available ? resolvePlanBadge("deepseek", "API key") : "Exhausted",
+        ds.available ? resolvePlanBadge("deepseek", "API") : "Exhausted",
         ds.available ? "subtle" : "danger",
         null,
         dsAccent,
@@ -2552,7 +2591,6 @@ module.exports = plugin.defineWindow((ctx) => {
                     size: 20,
                     weight: "semibold",
                     color: ds.available ? "text-strong" : "status-danger",
-                    mono: true,
                     tabular: true,
                     noWrap: true,
                   }),
@@ -2560,18 +2598,20 @@ module.exports = plugin.defineWindow((ctx) => {
                 ]),
               ]),
               ui.col({ gap: 2, align: "end", grow: 1, minW: 0 }, [
-                ui.text(`Top-up ${moneyExact(b.toppedUp, b.currency)}`, { ...CAPTION_MONO, noWrap: true }),
+                ui.text(`Top-up ${moneyExact(b.toppedUp, b.currency)}`, { ...CAPTION_TABULAR, noWrap: true }),
                 b.granted > 0
-                  ? ui.text(`Grant ${moneyExact(b.granted, b.currency)}`, { ...CAPTION_MONO, noWrap: true })
+                  ? ui.text(`Grant ${moneyExact(b.granted, b.currency)}`, { ...CAPTION_TABULAR, noWrap: true })
                   : null,
               ]),
             ]),
-            ui.col({ w: "full", gap: 2, help: tokenHelp }, [
-              ui.text(tokenText, { size: 10, color: "text-muted", mono: true, tabular: true, noWrap: true, truncate: true }),
-              tokenSubText
-                ? ui.text(tokenSubText, { size: 10, color: "text-faint", mono: true, tabular: true, noWrap: true, truncate: true })
-                : null,
-            ]),
+            getShowTokenEstimates()
+              ? ui.col({ w: "full", gap: 2, help: tokenHelp }, [
+                  ui.text(tokenText, { size: 10, color: "text-muted", tabular: true, noWrap: true, truncate: true }),
+                  tokenSubText
+                    ? ui.text(tokenSubText, { size: 10, color: "text-faint", tabular: true, noWrap: true, truncate: true })
+                    : null,
+                ])
+              : null,
           ],
           { px: 12, py: 10, gap: 8 },
         )
@@ -2611,13 +2651,16 @@ module.exports = plugin.defineWindow((ctx) => {
     }
     return custom.accounts.map((acc) => {
       const kind = guessProviderKind(acc.label)
+      const labelKey = `custom:${acc.id}`
+      const defaultTitle = prettyProviderName(acc.label)
+      const autoBadge = String(acc.plan || acc.badge || "").trim()
       return ui.col({ key: `section-custom-${acc.id}`, w: "full", gap: 6 }, [
         providerSectionHeader(
           `hdr-custom-${acc.id}`,
-          prettyProviderName(acc.label),
+          resolveProviderName(labelKey, defaultTitle),
           kind,
-          null,
-          null,
+          resolvePlanBadge(labelKey, autoBadge),
+          "subtle",
           null,
           providerTone(kind, isDark).accent,
         ),
@@ -2661,6 +2704,7 @@ module.exports = plugin.defineWindow((ctx) => {
     const showPill = getShowHeaderPill()
     const showFooter = getShowFooter()
     const hideZero = getHideZeroCost()
+    const showTokenEstimates = getShowTokenEstimates()
     const numSep = getNumberSep()
     const refreshMin = getRefreshMin()
 
@@ -2772,6 +2816,8 @@ module.exports = plugin.defineWindow((ctx) => {
             ui.divider({ key: "opt-div-2" }),
             switchRow("opt-zero", "Hide $0.00", "Suppress zero cost outside tooltips", hideZero, setHideZeroCost),
             ui.divider({ key: "opt-div-3" }),
+            switchRow("opt-token-est", "Token estimates", "Show ~tokens left on Limits cards", showTokenEstimates, setShowTokenEstimates),
+            ui.divider({ key: "opt-div-4" }),
             ui.row({ key: "opt-sep", w: "full", justify: "between", align: "center", gap: 8 }, [
               ui.text("Thousands separator", { size: 12, color: "text-base" }),
               ui.tabs({
@@ -2830,9 +2876,20 @@ module.exports = plugin.defineWindow((ctx) => {
             const items = [
               { id: "agy", defaultName: "Antigravity", color: providerTone("agy", isDark).accent, auto: "" },
               { id: "codex", defaultName: "ChatGPT \u00b7 Codex", color: providerTone("codex", isDark).accent, auto: external.codex.plan || "" },
-              { id: "deepseek", defaultName: "DeepSeek", color: dsAccent, auto: dsConfigured ? "API key" : "" },
+              { id: "deepseek", defaultName: "DeepSeek", color: dsAccent, auto: dsConfigured ? "API" : "" },
               { id: "opencode", defaultName: "OpenCode Go", color: providerTone("opencode", isDark).accent, auto: "" },
             ]
+            if (Array.isArray(external.custom.accounts)) {
+              for (const acc of external.custom.accounts) {
+                const cKind = guessProviderKind(acc.label)
+                items.push({
+                  id: `custom:${acc.id}`,
+                  defaultName: prettyProviderName(acc.label),
+                  color: providerTone(cKind, isDark).accent,
+                  auto: String(acc.plan || acc.badge || "").trim(),
+                })
+              }
+            }
             const rows = []
             for (let i = 0; i < items.length; i += 1) {
               const it = items[i]
@@ -2842,16 +2899,14 @@ module.exports = plugin.defineWindow((ctx) => {
                 ? entry.badge
                 : it.auto
                   ? `${it.auto} (auto)`
-                  : "None"
+                  : ""
               if (i > 0) rows.push(ui.divider({ key: `opt-plan-div-${i}` }))
               rows.push(
                 ui.row({ key: `opt-plan-${it.id}`, w: "full", justify: "between", align: "center", gap: 8 }, [
                   ui.row({ gap: 7, align: "center", grow: 1, minW: 0 }, [
                     ui.icon(PROVIDER_ICON, { size: 14, color: it.color, shrink: false }),
-                    ui.col({ gap: 1, grow: 1, minW: 0 }, [
-                      ui.text(shownName, { size: 12, color: "text-base", truncate: true }),
-                      ui.text(badgeStatus, CAPTION),
-                    ]),
+                    ui.text(shownName, { size: 12, color: "text-base", truncate: true }),
+                    badgeStatus ? ui.badge({ text: badgeStatus, variant: "subtle" }) : null,
                   ]),
                   ui.button({
                     text: "Edit",
@@ -2882,7 +2937,6 @@ module.exports = plugin.defineWindow((ctx) => {
           [
             ui.col({ gap: 3, w: "full" }, [
               ui.text(`Token Tracker v${PLUGIN_VERSION}`, { size: 12, weight: "semibold", color: "text-base" }),
-              ui.text(isAnyExternalLoading() ? "Refreshing..." : `Updated: ${formatAge(external.lastUpdatedAt)}`, CAPTION),
               ui.text("Token Tracker does not send telemetry or upload transcripts. Live streaming counts are character-based (~4 chars/token) until each step ends.", CAPTION),
             ]),
           ],
@@ -2920,10 +2974,14 @@ module.exports = plugin.defineWindow((ctx) => {
     const total = u.total
     const cachedPct = total > 0 ? Math.round((u.cacheRead / total) * 100) : 0
 
-    // Calm semantic categorical colors for token types (not borrowed brand marks)
-    const segColors = isDark
-      ? { cacheRead: "#4d7c78", input: "#5d7fa8", output: "#8e7db5", reasoning: "#b38462", cacheWrite: "#6b7280" }
-      : { cacheRead: "#4f8580", input: "#5278a8", output: "#7b68a8", reasoning: "#a87450", cacheWrite: "#6b7280" }
+    // Theme-driven semantic tokens for token categories
+    const segColors = {
+      cacheRead: "status-success",
+      input: "status-info",
+      output: "accent",
+      reasoning: "status-warning",
+      cacheWrite: "text-muted",
+    }
 
     const segments = [
       { key: "cr", label: "Cache read", value: u.cacheRead, color: segColors.cacheRead },
@@ -2943,7 +3001,7 @@ module.exports = plugin.defineWindow((ctx) => {
       }
     }
 
-    const ctxFillKind = usedPct >= 90 ? "danger" : usedPct >= 75 ? "warn" : "codex"
+    const ctxFillKind = usedPct >= 90 ? "danger" : usedPct >= 75 ? "warn" : "default"
     const ctxTone = providerTone(ctxFillKind, isDark)
     const ctxHelp = win
       ? [
@@ -2998,7 +3056,6 @@ module.exports = plugin.defineWindow((ctx) => {
                   ui.text(`${compact(win.measured)} / ${compact(win.limit)}`, {
                     size: 11,
                     color: "text-muted",
-                    mono: true,
                     tabular: true,
                     pb: 3,
                     noWrap: true,
@@ -3012,7 +3069,11 @@ module.exports = plugin.defineWindow((ctx) => {
                   compPct != null
                     ? ui.row({ w: "full", h: "full", gap: 0, pin: { left: 0, top: 0, right: 0, bottom: 0 } }, [
                         ui.box({ h: "full", grow: compPct }),
-                        ui.box({ w: 2, h: "full", fill: ctxTone.marker }),
+                        ui.row({ w: 4, h: "full", gap: 0 }, [
+                          ui.box({ w: 1, h: "full", fill: ctxTone.track }),
+                          ui.box({ w: 2, h: "full", fill: ctxTone.marker }),
+                          ui.box({ w: 1, h: "full", fill: ctxTone.track }),
+                        ]),
                         ui.box({ h: "full", grow: 100 - compPct }),
                       ])
                     : null,
@@ -3044,7 +3105,7 @@ module.exports = plugin.defineWindow((ctx) => {
                         ui.row({ gap: 6, align: "center", grow: 1, minW: 0 }, [
                           ui.icon("context", { size: 13, color: "text-muted", shrink: false }),
                           ui.text("Breakdown", { size: 12, weight: "semibold", color: "text-base", truncate: true }),
-                          ui.badge({ text: `${buckets.length}`, variant: "subtle", mono: true }),
+                          ui.badge({ text: `${buckets.length}`, variant: "subtle" }),
                         ]),
                         ui.text(ctxExpanded ? "\u25be" : "\u25b8", {
                           size: 12,
@@ -3137,13 +3198,13 @@ module.exports = plugin.defineWindow((ctx) => {
                 ui.row({ gap: 7, align: "center", grow: 1, minW: 0 }, [
                   ui.icon(PROVIDER_ICON, { size: 15, color: muted ? "text-muted" : tone.accent, shrink: false }),
                   ui.text(displayName, { size: 12, weight: "semibold", color: muted ? "text-base" : "text-strong", truncate: true }),
-                  ui.text(`${Math.round(share)}%`, { size: 10, color: "text-faint", mono: true, tabular: true, noWrap: true }),
+                  ui.text(`${Math.round(share)}%`, { size: 10, color: "text-faint", tabular: true, noWrap: true }),
                 ]),
                 ui.row({ gap: 6, align: "center", shrink: false }, [
                   p.cost > 0 || !getHideZeroCost()
-                    ? ui.text(money(p.cost), { size: 11, color: "text-muted", mono: true, tabular: true, noWrap: true })
+                    ? ui.text(money(p.cost), { size: 11, color: "text-muted", tabular: true, noWrap: true })
                     : null,
-                  ui.text(exact(p.tokens), { size: 12, weight: "semibold", color: muted ? "text-base" : "text-strong", mono: true, tabular: true, noWrap: true }),
+                  ui.text(exact(p.tokens), { size: 12, weight: "semibold", color: muted ? "text-base" : "text-strong", tabular: true, noWrap: true }),
                   ui.text(isOpen ? "\u25be" : "\u25b8", { size: 11, color: "text-muted", noWrap: true }),
                 ]),
               ]),
@@ -3168,9 +3229,9 @@ module.exports = plugin.defineWindow((ctx) => {
                         ui.text(stepsWord(m.steps), CAPTION),
                       ]),
                       ui.col({ gap: 1, align: "end", shrink: false }, [
-                        ui.text(exact(m.tokens), { size: 11, weight: "semibold", color: "text-strong", mono: true, tabular: true, noWrap: true }),
+                        ui.text(exact(m.tokens), { size: 11, weight: "semibold", color: "text-strong", tabular: true, noWrap: true }),
                         m.cost > 0 || !getHideZeroCost()
-                          ? ui.text(money(m.cost), { size: 10, color: "text-muted", mono: true, tabular: true, noWrap: true })
+                          ? ui.text(money(m.cost), { size: 10, color: "text-muted", tabular: true, noWrap: true })
                           : null,
                       ]),
                     ]),
@@ -3238,7 +3299,7 @@ module.exports = plugin.defineWindow((ctx) => {
                   ui.row({ w: "full", justify: "between", align: "center", gap: 8 }, [
                     ui.row({ gap: 6, align: "center", grow: 1, minW: 0 }, [
                       ui.text("Inactive providers", { size: 12, weight: "semibold", color: "text-base", truncate: true }),
-                      ui.badge({ text: `${inactiveProvs.length}`, variant: "subtle", mono: true }),
+                      ui.badge({ text: `${inactiveProvs.length}`, variant: "subtle" }),
                     ]),
                     ui.text(inactiveProvidersOpen ? "\u25be" : "\u25b8", {
                       size: 12,
@@ -3252,9 +3313,9 @@ module.exports = plugin.defineWindow((ctx) => {
                         ui.text(`${inactiveShare}% of all-time tokens`, CAPTION),
                         ui.row({ gap: 8, align: "center", shrink: false }, [
                           inactiveCost > 0
-                            ? ui.text(money(inactiveCost), { size: 10, color: "text-muted", mono: true, tabular: true, noWrap: true })
+                            ? ui.text(money(inactiveCost), { size: 10, color: "text-muted", tabular: true, noWrap: true })
                             : null,
-                          ui.text(exact(inactiveTokens), { size: 11, color: "text-weak", mono: true, tabular: true, noWrap: true }),
+                          ui.text(exact(inactiveTokens), { size: 11, color: "text-weak", tabular: true, noWrap: true }),
                         ]),
                       ])
                     : null,
@@ -3299,7 +3360,7 @@ module.exports = plugin.defineWindow((ctx) => {
               ui.field({
                 key: "meta-sub-field",
                 editor: metaSubEditor,
-                placeholder: target.autoBadge ? `Auto (${target.autoBadge})` : "Pro, Ultra, Plus, API key...",
+                placeholder: target.autoBadge ? `Auto (${target.autoBadge})` : "Pro, Ultra, Plus, API...",
                 size: "normal",
               }),
               ui.text(
@@ -3428,6 +3489,7 @@ module.exports = plugin.defineWindow((ctx) => {
       const stacked = panelWidth <= 320
       const activeTab = getActiveTab()
       const now = Date.now()
+      const refreshAgeText = formatRefreshAge(external.lastUpdatedAt, now)
       const expiredCodex = activeTab === "limits"
         ? external.codex.windows.map((w) => w.resetsAt != null && w.resetsAt <= now).join(",")
         : ""
@@ -3486,6 +3548,8 @@ module.exports = plugin.defineWindow((ctx) => {
         getShowHeaderPill() ? 1 : 0,
         getShowFooter() ? 1 : 0,
         getHideZeroCost() ? 1 : 0,
+        getShowTokenEstimates() ? 1 : 0,
+        refreshAgeText || "",
         getNumberSep(),
         getRefreshMin(),
         getPlanLabelsRaw(),
@@ -3601,17 +3665,20 @@ module.exports = plugin.defineWindow((ctx) => {
                   if (next) setActiveTab(next)
                 }),
               }),
-              ui.button({
-                text: "\u21bb",
-                size: "small",
-                variant: "ghost-muted",
-                label: "Refresh usage and limits",
-                help: refreshHelp,
-                loading: anyLoading,
-                onPress: view.Handler(() => {
-                  refreshAll(true)
+              ui.row({ align: "center", gap: 4, shrink: false }, [
+                refreshAgeText ? ui.badge({ text: refreshAgeText, variant: "subtle" }) : null,
+                ui.button({
+                  text: "\u21bb",
+                  size: "small",
+                  variant: "ghost-muted",
+                  label: "Refresh usage and limits",
+                  help: refreshHelp,
+                  loading: anyLoading,
+                  onPress: view.Handler(() => {
+                    refreshAll(true)
+                  }),
                 }),
-              }),
+              ]),
             ]),
             ui.col({ w: "full", gap: activeTab === "limits" ? 16 : 14 }, body.filter(Boolean)),
           ]),
@@ -3764,14 +3831,12 @@ module.exports = plugin.defineWindow((ctx) => {
             key: "turn-total-prefix",
             size: 11,
             color: "text-weaker",
-            mono: true,
             noWrap: true,
           }),
           ui.text(displayLabel, {
             key: "turn-total-value",
             size: 11,
             color: isEstimated || streamingActive ? "text-weak" : "text-weaker",
-            mono: true,
             tabular: true,
             noWrap: true,
             selectable: true,
@@ -3781,7 +3846,6 @@ module.exports = plugin.defineWindow((ctx) => {
                 key: "turn-total-cost",
                 size: 11,
                 color: "text-weaker",
-                mono: true,
                 tabular: true,
                 noWrap: true,
                 truncate: true,
