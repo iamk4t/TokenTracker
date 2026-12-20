@@ -1303,6 +1303,77 @@ function buildMessageFooterDocument(themeKey, bgMode) {
 </html>`
 }
 
+function buildLogoDocument(scheme, leftThemeKey, rightThemeKey, palette, bgMode) {
+  const isLight = scheme === "light"
+  const bgCss = bgMode === "dark" ? "#0d1117" : bgMode === "light" ? "#f6f8fa" : "transparent"
+  const leftTheme = THEMES[leftThemeKey] || THEMES["tokyo-night"]
+  const rightTheme = THEMES[rightThemeKey] || THEMES["rose-pine"]
+  const titleColor = isLight ? "#18181b" : "#f4f4f5"
+  const subColor = isLight ? "#52525b" : "#a1a1aa"
+  const codexDot = isLight ? "#27272a" : "#e6e6e6"
+  const pColors = isLight ? palette.light : palette.dark
+  const cardShadow = isLight
+    ? "0 18px 40px -10px rgba(0,0,0,0.22), 0 6px 14px -4px rgba(0,0,0,0.12)"
+    : "0 20px 44px -10px rgba(0,0,0,0.55), 0 8px 18px -5px rgba(0,0,0,0.35)"
+
+  const ringMark = `<svg width="70" height="70" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg" style="flex-shrink:0">
+    <circle cx="32" cy="32" r="22" stroke="${pColors.claude}" stroke-width="6.5" stroke-linecap="round" stroke-dasharray="23 120" stroke-dashoffset="0"/>
+    <circle cx="32" cy="32" r="22" stroke="${codexDot}" stroke-width="6.5" stroke-linecap="round" stroke-dasharray="23 120" stroke-dashoffset="-27.6"/>
+    <circle cx="32" cy="32" r="22" stroke="${pColors.agy}" stroke-width="6.5" stroke-linecap="round" stroke-dasharray="23 120" stroke-dashoffset="-55.2"/>
+    <circle cx="32" cy="32" r="22" stroke="${pColors.deepseek}" stroke-width="6.5" stroke-linecap="round" stroke-dasharray="23 120" stroke-dashoffset="-82.8"/>
+    <circle cx="32" cy="32" r="22" stroke="${pColors.mistral}" stroke-width="6.5" stroke-linecap="round" stroke-dasharray="23 120" stroke-dashoffset="-110.4"/>
+    <circle cx="32" cy="32" r="6" fill="${codexDot}"/>
+  </svg>`
+
+  const ctxRing = `<svg width="19" height="19" viewBox="0 0 20 20" fill="none"><circle cx="10" cy="10" r="7.5" stroke="${leftTheme.borderStrong}" stroke-width="2.2"/><path d="M10 2.5A7.5 7.5 0 0 1 17.5 10" stroke="${leftTheme.textStrong}" stroke-width="2.2" stroke-linecap="round"/></svg>`
+  const panelIcon = `<svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="${leftTheme.textMuted}" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="4" width="15" height="12" rx="2"/><rect x="10.5" y="4" width="7" height="6" rx="1"/></svg>`
+  const copyIcon = `<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="${rightTheme.textMuted}" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="5.5" y="5.5" width="7" height="8" rx="1.2"/><path d="M3.5 10.5H3a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1h5.5a1 1 0 0 1 1 1v.5"/></svg>`
+
+  const providerDots = [pColors.claude, codexDot, pColors.agy, pColors.deepseek, pColors.mistral]
+    .map((c) => `<span style="width:8px;height:8px;border-radius:50%;background:${c};display:inline-block"></span>`)
+    .join("")
+
+  return `<!doctype html>
+<html>
+<head><meta charset="utf-8" /><style>${SHARED_CSS}</style></head>
+<body style="background:${bgCss};width:1520px;height:280px;padding:34px 56px;display:flex;align-items:center;justify-content:space-between">
+  <div style="transform:rotate(-3.2deg);background:${leftTheme.bgPanel};border:1px solid ${leftTheme.borderStrong};border-radius:14px;padding:13px 18px;display:flex;flex-direction:column;gap:9px;box-shadow:${cardShadow};min-width:274px;flex-shrink:0">
+    <span style="font-size:10px;text-transform:uppercase;letter-spacing:0.07em;color:${leftTheme.textMuted};font-weight:600">Session Header</span>
+    <div style="display:flex;align-items:center;gap:11px">
+      ${ctxRing}
+      <span style="font-size:14px;color:${leftTheme.textMuted};font-weight:500">390k</span>
+      ${panelIcon}
+      <span style="display:inline-flex;align-items:center;background:${leftTheme.surface2};border:1px solid ${leftTheme.borderStrong};color:${leftTheme.textStrong};font-size:13.5px;font-weight:600;border-radius:999px;padding:6px 13px;line-height:1;white-space:nowrap">1.28m · $1.42</span>
+    </div>
+  </div>
+
+  <div style="display:flex;align-items:center;gap:22px;padding:0 24px">
+    ${ringMark}
+    <div style="display:flex;flex-direction:column;gap:7px">
+      <div style="display:flex;align-items:center;gap:14px">
+        <span style="font-size:54px;font-weight:750;letter-spacing:-0.035em;color:${titleColor};line-height:1;white-space:nowrap">Token Tracker</span>
+      </div>
+      <div style="display:flex;align-items:center;gap:14px">
+        <span style="font-size:16px;font-weight:450;color:${subColor};white-space:nowrap">Live session usage, provider limits &amp; wallet balances for OpenCode</span>
+        <span style="display:inline-flex;align-items:center;gap:5px;flex-shrink:0">${providerDots}</span>
+      </div>
+    </div>
+  </div>
+
+  <div style="transform:rotate(3.2deg);background:${rightTheme.bgPanel};border:1px solid ${rightTheme.borderStrong};border-radius:14px;padding:13px 18px;display:flex;flex-direction:column;gap:7px;box-shadow:${cardShadow};min-width:274px;flex-shrink:0">
+    <span style="font-size:10px;text-transform:uppercase;letter-spacing:0.07em;color:${rightTheme.textMuted};font-weight:600">Message Footer</span>
+    <div style="font-size:13.5px;color:${rightTheme.textStrong};font-weight:500;white-space:nowrap">All checks passed. Ready to deploy.</div>
+    <div style="display:inline-flex;align-items:center">${copyIcon}</div>
+    <div style="font-size:12px;color:${rightTheme.textFaint};display:inline-flex;align-items:center;gap:4px">
+      <span>Tokens</span>
+      <span style="color:${rightTheme.textMuted};font-weight:500">48.2k</span>
+      <span>· $0.06</span>
+    </div>
+  </div>
+</body>
+</html>`
+}
+
 // ── Main ────────────────────────────────────────────────────────────────────
 const opts = parseArgs(process.argv.slice(2))
 const icons = readIcons()
@@ -1327,6 +1398,13 @@ captureHtml(browser, heroHtml, opts.out, HERO_LAYOUT.width, HERO_LAYOUT.height, 
 console.log(`Generated hero screenshot: ${opts.out} (${HERO_LAYOUT.width * opts.scale}x${HERO_LAYOUT.height * opts.scale})`)
 
 const outDir = path.dirname(opts.out)
+const rightTheme = opts.themes[opts.themes.length - 1] || opts.themes[0]
+for (const scheme of ["dark", "light"]) {
+  const logoOut = path.join(outDir, `logo-${scheme}.png`)
+  captureHtml(browser, buildLogoDocument(scheme, opts.themes[0], rightTheme, palette, opts.bg), logoOut, 1520, 280, opts.scale)
+  console.log(`Generated logo (${scheme}): ${logoOut} (${1520 * opts.scale}x${280 * opts.scale})`)
+}
+
 const pillOut = path.join(outDir, "header-pill.png")
 captureHtml(browser, buildHeaderPillDocument(opts.themes[0], opts.bg), pillOut, 420, 156, opts.scale)
 console.log(`Generated header pill screenshot: ${pillOut} (${420 * opts.scale}x${156 * opts.scale})`)

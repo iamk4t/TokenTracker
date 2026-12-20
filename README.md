@@ -1,6 +1,10 @@
-<!-- Future logo goes here -->
-
-# Token Tracker
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/logo-dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/logo-light.png">
+    <img src="docs/screenshots/logo-dark.png" alt="Token Tracker — Live session usage, provider limits &amp; wallet balances for OpenCode" width="100%">
+  </picture>
+</p>
 
 <p align="center">
   <img src="docs/screenshots/hero.png" alt="Token Tracker showing Limits, Session, Stats, and Options across four OpenCode themes" width="100%">
