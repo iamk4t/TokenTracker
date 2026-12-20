@@ -83,7 +83,9 @@ test("context groups corroborated turn steps and resets the delta at a new basel
   const [latest, earlier] = contextTurns(steps, timeline)
   assert.deepEqual(latest, { key: "turn-2", label: "Turn 2", baseline: true, delta: -10, prompt: 60 })
   assert.equal(earlier.delta, 18)
-  assert.equal(contextTurns(steps, []).length, 4)
+  const ungrouped = contextTurns(steps, [])
+  assert.equal(ungrouped.length, 4)
+  assert.equal(ungrouped.find((row) => row.key === "step-5")?.label, "Request 5")
   assert.equal(contextTurns(steps, timeline.slice(0, 2)).some((row) => row.key === "step-5"), true)
 })
 

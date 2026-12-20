@@ -67,13 +67,13 @@ Because provider APIs report percentages instead of exact token caps, Token Trac
 ### 2. Session
 
 <p>
-  <img src="screenshots/session.png" alt="Full Session tab showing totals, token breakdown, context window, context breakdown and recent context changes" width="340">
+  <img src="screenshots/session.png" alt="Full Session tab showing totals, token breakdown, context window, context breakdown and recent prompt sizes" width="340">
 </p>
 
 - **Hero tiles:** cumulative session total with the prompt cache hit rate, and reported USD cost. The session rate uses summed token counts across the session.
 - **Token breakdown:** segmented bar and legend across **Cache read** (`status-success`), **Input** (`status-info`), **Output** (`accent`), **Thinking** (`status-warning`), and **Cache write** (`text-muted`).
 - **Context window:** usage percentage, measured/limit ratio, compaction trigger marker, and expandable per-bucket breakdown (code mode, files, shell output, thinking, conversation, MCP tools, etc.).
-- **Recent context changes:** prompt size and change by turn, with individual steps shown when the host can’t reliably group them. The first reading for a model or context epoch is a baseline. A compaction shows reclaimed tokens only when the plugin observed comparable readings on both sides.
+- **Recent prompt sizes:** prompt tokens sent to the model and the change from the prior request, newest first. Rows group by turn (one user message and its reply) when the host can reliably group them, otherwise each model request is listed as `Request N`. The first reading for a model or context epoch is labeled `first reading`. A compaction shows saved tokens only when the plugin observed comparable readings on both sides.
 
 ### 3. Stats
 

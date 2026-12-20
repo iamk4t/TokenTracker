@@ -29,7 +29,7 @@
 
 - **Header pill & message footer** — live session and per-reply usage, compact hover cards, and a keyboard-accessible reply breakdown.
 - **Limits** — quota bars, provider freshness, reset timers, pace forecasts, wallet balances, and optional local `~tokens left` estimates across OpenCode Go/Console, ChatGPT · Codex, Antigravity, DeepSeek, and custom HTTP quota sources.
-- **Session** — cumulative totals, prompt cache hit rate, cost, and context window usage with recent changes, observed compaction savings, and bucket details.
+- **Session** — cumulative totals, prompt cache hit rate, cost, and context window usage with recent prompt sizes, observed compaction savings, and bucket details.
 - **Stats** — UTC date ranges, daily token and cost charts, provider and model breakdowns, and local CSV export.
 - **Options** — secure key/source management, display toggles (including **Token estimates**), locale-aware separator, auto-refresh (`1m` / `5m` / `Off`), and editable single-line provider labels & badges.
 - **Native look** — uses your OpenCode UI font, active theme colors, and T3 Code provider colors.
@@ -42,7 +42,7 @@
 
 <p align="center">
   <img src="docs/screenshots/limits.png" alt="Limits tab with provider quotas, pace forecasts, wallet balances, freshness badges and reset timers" width="270">
-  <img src="docs/screenshots/session.png" alt="Session tab with token breakdown, context window, full context breakdown and recent context changes" width="270">
+  <img src="docs/screenshots/session.png" alt="Session tab with token breakdown, context window, full context breakdown and recent prompt sizes" width="270">
 </p>
 <p align="center">
   <img src="docs/screenshots/stats.png" alt="Stats tab with date ranges, daily usage chart, exact daily values, providers and model breakdowns" width="270">

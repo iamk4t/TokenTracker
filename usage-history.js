@@ -115,7 +115,7 @@ function contextTurns(steps, timeline) {
     // The host emits delta === prompt for the first measurement of each model.
     const baseline = step.delta === step.prompt
     if (turn?.key !== key) {
-      turn = { key, label: index ? `Turn ${index}` : `Step ${step.seq}`, delta: 0 }
+      turn = { key, label: index ? `Turn ${index}` : `Request ${step.seq}`, delta: 0 }
       turns.push(turn)
     }
     if (baseline) {

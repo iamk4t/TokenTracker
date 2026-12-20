@@ -3258,22 +3258,24 @@ module.exports = plugin.defineWindow((ctx) => {
               : emptyCard("ctx-empty", "Waiting for turn", "Context window breakdown appears after the first model turn."),
           ]),
       recentContext?.turns.length ? cardCol("context-changes", [
-        ui.text("Recent context changes", { size: 12, weight: "semibold", color: "text-strong" }),
-        ui.text("Prompt size by turn, or by step when the host can’t group turns.", { ...CAPTION, wrap: true }),
+        ui.text("Recent prompt sizes", { size: 12, weight: "semibold", color: "text-strong" }),
+        ui.text("Prompt tokens sent to the model, newest first. Change compares with the prior request. Turn rows group one user message with its reply.", { ...CAPTION, wrap: true }),
         ...recentContext.turns.map((turn) => {
           const sign = turn.delta > 0 ? "+" : turn.delta < 0 ? "−" : ""
           const change = `${sign}${compact(Math.abs(turn.delta))}`
           const summary = turn.baseline
-            ? `${compact(turn.prompt)} · ${turn.delta ? `${change} since baseline` : "baseline"}`
+            ? `${compact(turn.prompt)} · ${turn.delta ? `${change} since first reading` : "first reading"}`
             : `${compact(turn.prompt)} · ${change}`
-          const changeExact = `${sign}${exact(Math.abs(turn.delta))}${turn.baseline ? " since baseline" : ""}`
+          const changeExact = turn.baseline
+            ? (turn.delta ? `${sign}${exact(Math.abs(turn.delta))} since first reading` : "first reading")
+            : `${sign}${exact(Math.abs(turn.delta))} vs previous request`
           return ui.col({ key: `context-${turn.key}`, w: "full", help: `${exact(turn.prompt)} prompt tokens · ${changeExact}` }, [
             compactRow(`context-row-${turn.key}`, turn.label, summary),
           ])
         }),
         recentContext.reading?.count > 0 ? ui.text(recentContext.reading.reclaimed != null
-          ? `Last observed compaction: ${exact(recentContext.reading.reclaimed)} fewer prompt tokens`
-          : `Compactions: ${recentContext.reading.count} · reclaimed tokens not measured`, { ...CAPTION, wrap: true }) : null,
+          ? `Last compaction: ${exact(recentContext.reading.reclaimed)} fewer prompt tokens`
+          : `Compactions: ${recentContext.reading.count} · saved tokens not measured`, { ...CAPTION, wrap: true }) : null,
       ]) : null,
     ])
   }

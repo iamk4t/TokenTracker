@@ -699,8 +699,8 @@ function renderSessionBody(theme, icons) {
       </div>
     </div>
     <div class="card">
-      <span class="sec-title">Recent context changes</span>
-      <span class="card-caption">Prompt size and change by turn</span>
+      <span class="sec-title">Recent prompt sizes</span>
+      <span class="card-caption">Prompt tokens per request, newest first</span>
       <div class="kv-list">
         ${s.context.changes.map(([turn, value]) => `<div class="kv-row"><span class="kv-k">${esc(turn)}</span><span class="kv-v">${esc(value)}</span></div>`).join("")}
       </div>
