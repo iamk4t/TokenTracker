@@ -28,6 +28,9 @@ import os from "node:os"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 import { spawnSync } from "node:child_process"
+import usageHistory from "../usage-history.js"
+
+const { chartTicks, chartTickLabel } = usageHistory
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
@@ -203,7 +206,7 @@ const HERO_LAYOUT = {
 // ── Deterministic mock showcase data (all 5 providers & UI states) ──────────
 const MOCK_DATA = {
   refreshAgeByTab: {
-    limits: "Live",
+    limits: "Checked",
     session: "14s",
     stats: "42s",
     options: "28s",
@@ -213,6 +216,7 @@ const MOCK_DATA = {
       provider: "claude",
       name: "Claude",
       badge: "Pro",
+      status: "Live",
       cards: [
         {
           label: "Session",
@@ -267,6 +271,7 @@ const MOCK_DATA = {
           pace: 23,
           reset: "1h 08m",
           state: "danger",
+          forecast: "At this pace: limit in ~34m, before reset",
           tokenLine1: "~118,200 / ~2,955,000 uncached left",
           tokenLine2: "~1,640,000 / ~41,000,000 total left",
         },
@@ -284,6 +289,7 @@ const MOCK_DATA = {
       provider: "deepseek",
       name: "DeepSeek",
       badge: "API",
+      status: "Live",
       wallet: {
         currency: "USD",
         total: "4.82",
@@ -297,6 +303,7 @@ const MOCK_DATA = {
       provider: "mistral",
       name: "Mistral",
       badge: "API",
+      status: "Stale",
       cards: [
         {
           label: "Monthly",
@@ -304,8 +311,6 @@ const MOCK_DATA = {
           pace: 31,
           reset: "9d 6h",
           state: "warn",
-          tokenLine1: "~910,000 / ~7,000,000 uncached left",
-          tokenLine2: "~10,140,000 / ~78,000,000 total left",
         },
       ],
     },
@@ -340,15 +345,21 @@ const MOCK_DATA = {
         ["Conversation", "18,940 (31)"],
         ["MCP tools", "4,210 (3)"],
       ],
+      changes: [
+        ["Turn 24", "390.0k · +18.4k"],
+        ["Turn 23", "371.6k · +9.2k"],
+        ["Turn 22", "362.4k · +34.1k"],
+      ],
     },
   },
   stats: {
-    sourceLine: "All local OpenCode sessions · since Oct 12, 2026",
+    sourceLine: "OpenCode sessions · selected range",
     total: "51,977,935",
     totalSub: "148 sessions · 3,964 steps",
     cacheHit: "77%",
     cost: "USD 39.76",
-    costSub: "46d active · 12d streak",
+    costSub: "7d active · 7d streak",
+    daily: [5_097_935, 6_200_000, 8_000_000, 6_380_000, 9_100_000, 7_300_000, 9_900_000],
     providers: [
       {
         id: "claude",
@@ -538,7 +549,7 @@ function renderLimitsBody(theme, icons, palette) {
           <span class="sec-title">${esc(sec.name)}</span>
           ${sec.badge ? `<span class="badge subtle">${esc(sec.badge)}</span>` : ""}
         </div>
-        ${sec.status ? `<span class="badge subtle">${esc(sec.status)}</span>` : ""}
+        ${sec.status ? `<span class="badge ${sec.status === "Stale" ? "warn" : "subtle"}">${esc(sec.status)}</span>` : ""}
       </div>
     `
     if (sec.wallet) {
@@ -585,6 +596,7 @@ function renderLimitsBody(theme, icons, palette) {
               ${renderQuotaBar(c.pct, fill, c.pace, c.reset, theme)}
             </div>
           </div>
+          ${c.forecast ? `<div class="forecast">${esc(c.forecast)}</div>` : ""}
           ${c.tokenLine1 ? `
             <div class="token-lines">
               <div class="tok-1">${esc(c.tokenLine1)}</div>
@@ -658,10 +670,10 @@ function renderSessionBody(theme, icons) {
         </div>
       </div>
       <div class="card" style="padding:8px 10px;gap:6px">
-        <div class="sec-hdr" style="padding:1px 2px">
+         <div class="sec-hdr" style="padding:1px 2px">
           <div class="sec-hdr-left">
             ${svgIcon(icons, "context", 12, theme.textMuted)}
-            <span class="sec-title" style="font-size:11.5px">Breakdown</span>
+            <span class="sec-title" style="font-size:11.5px">Context breakdown</span>
             <span class="badge subtle">${s.context.buckets.length}</span>
           </div>
           <span class="chev">▾</span>
@@ -669,6 +681,39 @@ function renderSessionBody(theme, icons) {
         <div class="divider"></div>
         <div class="kv-list">${deepRows}</div>
       </div>
+    </div>
+    <div class="card">
+      <span class="sec-title">Recent context changes</span>
+      <span class="card-caption">Prompt size and change by turn</span>
+      <div class="kv-list">
+        ${s.context.changes.map(([turn, value]) => `<div class="kv-row"><span class="kv-k">${esc(turn)}</span><span class="kv-v">${esc(value)}</span></div>`).join("")}
+      </div>
+    </div>
+  `
+}
+
+function renderDailyChartHtml(values) {
+  const ticks = chartTicks(Math.max(...values), false)
+  const max = ticks[ticks.length - 1]
+  return `
+    <div class="card">
+      <span class="sec-title">Daily usage · UTC</span>
+      <div class="seg-mini"><span class="active">Tokens</span><span>Cost</span></div>
+      <div class="daily-chart">
+        <div class="daily-axis">
+          ${ticks.slice().reverse().map((tick) => `<span>${esc(chartTickLabel(tick, false))}</span>`).join("")}
+        </div>
+        <div class="daily-plot">
+          <div class="daily-grid">
+            ${ticks.map(() => `<div class="divider"></div>`).join("")}
+          </div>
+          <div class="daily-bars">
+            ${values.map((value) => `<span style="height:${value / max * 100}%"></span>`).join("")}
+          </div>
+        </div>
+        <div class="daily-dates"><span>12-14</span><span>12-17</span><span>12-20</span></div>
+      </div>
+      <span class="card-caption">Daily values ▸</span>
     </div>
   `
 }
@@ -719,6 +764,12 @@ function renderStatsBody(theme, icons, palette) {
   }).join("")
 
   return `
+    <div class="card">
+      <div class="opt-row">
+        <div class="seg-mini"><span>Today</span><span class="active">7 days</span><span>30 days</span><span>All time</span></div>
+        <span class="btn ghost">Export CSV</span>
+      </div>
+    </div>
     <div class="source-note">${esc(st.sourceLine)}</div>
     <div class="hero-pair">
       <div class="tile">
@@ -732,6 +783,7 @@ function renderStatsBody(theme, icons, palette) {
         <div class="tile-sub">${esc(st.costSub)}</div>
       </div>
     </div>
+    ${renderDailyChartHtml(st.daily)}
     <div class="card" style="padding:8px 11px">
       <div class="kv-row"><span class="kv-k">Prompt cache hit rate</span><span class="kv-v">${esc(st.cacheHit)}</span></div>
     </div>
@@ -747,7 +799,7 @@ function renderStatsBody(theme, icons, palette) {
           <span class="chev">▸</span>
         </div>
         <div class="kv-row">
-          <span class="card-caption">${st.inactive.share}% of all-time tokens</span>
+          <span class="card-caption">${st.inactive.share}% of tokens in range</span>
           <span class="stat-nums"><span class="stat-cost">${esc(st.inactive.cost)}</span><span class="kv-v">${esc(st.inactive.tokens)}</span></span>
         </div>
       </div>
@@ -1023,6 +1075,7 @@ const SHARED_CSS = `
     color: var(--text-muted);
     border: 1px solid var(--border-weak);
   }
+  .badge.warn { color: var(--status-warning); background: var(--surface-2); border: 1px solid var(--border-weak); }
   .card {
     background: var(--surface-1);
     border: 1px solid var(--border-weak);
@@ -1076,6 +1129,7 @@ const SHARED_CSS = `
   .wallet-row { display: flex; align-items: flex-end; justify-content: space-between; gap: 8px; }
   .wallet-meta { text-align: right; display: flex; flex-direction: column; gap: 1px; }
   .caption-line { font-size: 9.5px; color: var(--text-faint); white-space: nowrap; }
+  .forecast { font-size: 9.5px; color: var(--status-warning); }
 
   .hero-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
   .tile {
@@ -1118,6 +1172,15 @@ const SHARED_CSS = `
   .chev { font-size: 10.5px; color: var(--text-muted); }
 
   .source-note { font-size: 10px; color: var(--text-faint); }
+  .daily-chart { display: grid; grid-template-columns: auto 1fr; gap: 3px 8px; }
+  .daily-axis { display: flex; flex-direction: column; justify-content: space-between; text-align: right; }
+  .daily-axis, .daily-dates { font-size: 9px; color: var(--text-muted); line-height: 12px; }
+  .daily-plot { height: 88px; position: relative; min-height: 0; }
+  .daily-grid, .daily-bars { position: absolute; top: 5px; left: 0; right: 0; bottom: 5px; display: flex; min-height: 0; }
+  .daily-grid { flex-direction: column; justify-content: space-between; }
+  .daily-bars { align-items: flex-end; justify-content: space-around; }
+  .daily-bars span { width: 9%; background: var(--accent); }
+  .daily-dates { grid-column: 2; display: flex; justify-content: space-between; }
   .stat-hdr { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
   .stat-nums { display: inline-flex; align-items: center; gap: 6px; }
   .stat-cost { font-size: 9.5px; color: var(--text-muted); }
@@ -1302,6 +1365,7 @@ function buildMessageFooterDocument(themeKey, bgMode) {
       <span style="color:${theme.textMuted};font-weight:500">48.2k</span>
       <span>· 82% cached</span>
       <span>· $0.06</span>
+      <span class="btn ghost" style="margin-left:4px">Details</span>
     </div>
   </div>
 </body>
@@ -1374,6 +1438,7 @@ function buildLogoDocument(scheme, leftThemeKey, rightThemeKey, palette, bgMode)
       <span style="color:${rightTheme.textMuted};font-weight:500">48.2k</span>
       <span>· 82% cached</span>
       <span>· $0.06</span>
+      <span class="btn ghost" style="margin-left:4px">Details</span>
     </div>
   </div>
 </body>

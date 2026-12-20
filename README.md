@@ -7,11 +7,11 @@
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/hero.png" alt="Token Tracker showing Limits, Session, Stats, and Options across four OpenCode themes" width="100%">
+  <img src="docs/screenshots/hero.png" alt="Token Tracker preview showing quota forecasts, context changes, daily usage charts, and options across four OpenCode themes" width="100%">
 </p>
 
 <p align="center">
-  An OpenCode Rune Desktop plugin (GUI contract <code>1.22</code>) for session tokens, context window usage, provider rate limits, wallet balances, and local OpenCode stats.
+  An OpenCode Rune Desktop plugin (GUI contract <code>1.22</code>) for session usage, context changes, provider limits and balances, and daily token and cost charts with CSV export.
 </p>
 
 <p align="center">
@@ -27,10 +27,10 @@
 
 ## Features
 
-- **Header pill & message footer** — live session total in the top bar and per-reply token counts and prompt cache hit rates with breakdown tooltips.
-- **Limits** — quota bars (with pace markers & reset timers), wallet balances, and optional local `~tokens left` estimates across OpenCode Go/Console, ChatGPT · Codex, Antigravity, DeepSeek, and custom HTTP quota sources.
-- **Session** — cumulative totals, prompt cache hit rate, cost, token breakdown, and a context window meter with compaction and bucket details.
-- **Stats** — local OpenCode history and prompt cache hit rates overall, by provider, and by model.
+- **Header pill & message footer** — live session and per-reply usage, compact hover cards, and a keyboard-accessible reply breakdown.
+- **Limits** — quota bars, provider freshness, reset timers, pace forecasts, wallet balances, and optional local `~tokens left` estimates across OpenCode Go/Console, ChatGPT · Codex, Antigravity, DeepSeek, and custom HTTP quota sources.
+- **Session** — cumulative totals, prompt cache hit rate, cost, and context window usage with recent changes, observed compaction savings, and bucket details.
+- **Stats** — UTC date ranges, daily token and cost charts, provider and model breakdowns, and local CSV export.
 - **Options** — secure key/source management, display toggles (including **Token estimates**), locale-aware separator, auto-refresh (`1m` / `5m` / `Off`), and editable single-line provider labels & badges.
 - **Native look** — uses your OpenCode UI font, active theme colors, and T3 Code provider colors.
 
@@ -54,7 +54,7 @@ Windows Rune Desktop is the primary target. The macOS and Linux code paths are i
 
 ### OpenCode plugin install (recommended)
 
-Requires OpenCode `2.6.4` or newer. Install from GitHub with the OpenCode CLI:
+Requires OpenCode `2.6.4` or newer. Install a tagged release from [GitHub Releases](https://github.com/iamk4t/opencode-token-tracker/releases) with the OpenCode CLI. The example uses `v1.3.0`; substitute the tag you want to install:
 
 ```sh
 opencode plugin add "github:iamk4t/opencode-token-tracker#v1.3.0"
@@ -68,18 +68,18 @@ Or add this entry to `plugins` in your global `opencode.jsonc`:
 }
 ```
 
-Reload the plugin or reopen OpenCode Desktop and approve the requested capabilities.
+In **Settings → Extensions → Plugins**, enable Token Tracker and approve the requested capabilities.
 
 ### Manual install (drag-and-drop folder)
 
-1. Download `token-tracker-v1.3.0.zip` from [GitHub Releases](https://github.com/iamk4t/opencode-token-tracker/releases/latest).
+1. Download the `token-tracker-<version>.zip` asset for your release from [GitHub Releases](https://github.com/iamk4t/opencode-token-tracker/releases/latest).
 2. Extract it. The ZIP contains a `token-tracker/` folder.
 3. Drag that folder into the Rune Desktop Stable plugins folder:
    - **Windows:** `%APPDATA%\rune-opencode.stable\plugins\`
    - **macOS:** `~/Library/Application Support/rune-opencode.stable/plugins/`
    - **Linux:** `$XDG_DATA_HOME/rune-opencode.stable/plugins/` (defaults to `~/.local/share/rune-opencode.stable/plugins/`)
 
-After dragging, the manifest should be at `...\plugins\token-tracker\plugin.toml`. When upgrading, replace the entire `token-tracker` folder so old icons aren't left behind. Reload the plugin or reopen Rune Desktop and approve the requested capabilities.
+The installed folder should contain `plugin.toml`, `init.js`, and the other plugin files. When upgrading, replace the entire `token-tracker` folder so the new modules and icons are installed together. In **Settings → Extensions → Plugins → Token Tracker**, click **Reload** and approve the update if prompted.
 
 ## Capabilities & Privacy
 

@@ -4,9 +4,13 @@ const {
   DEEPSEEK_KEY_SECRET, CREDENTIAL_WORKER, validateQuotaUrl, validBearerToken, channel,
   finishCredentialUpdate, customStore, readCustomQuotaConfig,
 } = require("./quota-config")
+const {
+  DAY_MS, STATS_PATH, STATS_RANGES, statsPeriod, chartTicks, chartTickLabel,
+  usageCsv, quotaSamples, quotaForecast, contextTurns, observeCompaction,
+} = require("./usage-history")
 
 const PANEL_ID = "usage"
-const PLUGIN_VERSION = "1.3.0"
+const PLUGIN_VERSION = "1.4.0"
 const STREAM_THROTTLE_MS = 150
 const MAX_CACHED_SESSIONS = 64
 const ACTIVE_TAB_STORE = "activeTab"
@@ -454,16 +458,6 @@ function formatPctForTip(pct) {
   return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(2).replace(/0$/, "")
 }
 
-function quotaPctNote(usedPct) {
-  const used = clamp(finiteOrNull(usedPct) || 0, 0, 100)
-  const leftRounded = Math.round(clamp(100 - used, 0, 100))
-  const exactLeft = 100 - used
-  const exactUsedText = `${formatPctForTip(used)}% used`
-  return Math.abs(exactLeft - leftRounded) >= 0.005
-    ? `${exactUsedText} (display rounds to ${leftRounded}% left)`
-    : exactUsedText
-}
-
 function computeQuotaCap(entry) {
   if (!entry || entry.v !== QUOTA_CAP_VERSION) return null
   const samples = []
@@ -509,14 +503,11 @@ function estimateQuotaTokens(localUsed, usedPct, localTotal) {
   const remaining = Math.max(0, total - used)
   const totalUsed = finiteOrNull(localTotal)
   const tokenSubText = quotaTotalSubText(used, totalUsed, total)
-  const usageNote = totalUsed != null && totalUsed > used
-    ? `${exact(used)} uncached · ${exact(totalUsed)} total incl. cache`
-    : `${exact(used)} uncached`
-  const ratioNote = tokenSubText ? " Total left is scaled by your current cache ratio." : ""
   return {
     tokenText: `~${exact(remaining)} / ~${exact(total)} uncached left`,
     tokenSubText,
-    tokenHelp: `Provisional estimate: ~${exact(remaining)} left of ~${exact(total)} uncached max (${quotaPctNote(usedClamped)}).${ratioNote}\nWindow usage: ${usageNote}.\nLocal usage only; other devices and web chats are not included.`,
+    tokenRows: [["Uncached used", exact(used)], ["Quota used", `${formatPctForTip(usedClamped)}%`]],
+    tokenHelp: "Provisional estimate based on this window’s local OpenCode usage.",
     estimatedTotal: total,
     rawTotal: unroundedTotal,
   }
@@ -665,13 +656,15 @@ function formatAge(ts) {
   const secs = Math.max(0, Math.floor((Date.now() - ts) / 1000))
   if (secs < 10) return "Just now"
   if (secs < 60) return `${secs}s ago`
-  return `${Math.floor(secs / 60)}m ago`
+  if (secs < 3600) return `${Math.floor(secs / 60)}m ago`
+  if (secs < 86400) return `${Math.floor(secs / 3600)}h ago`
+  return `${Math.floor(secs / 86400)}d ago`
 }
 
 function formatRefreshAge(ts, now) {
   if (!ts) return null
   const secs = Math.max(0, Math.floor(((now != null ? now : Date.now()) - ts) / 1000))
-  if (secs < 10) return "Live"
+  if (secs < 10) return "Checked"
   if (secs < 60) return `${secs}s`
   if (secs < 3600) return `${Math.floor(secs / 60)}m`
   return `${Math.floor(secs / 3600)}h`
@@ -707,7 +700,7 @@ function withTotal(parts) {
   }
 }
 
-const CACHE_HIT_HELP = "Prompt cache hit rate: cache-read tokens divided by all prompt tokens (uncached input, cache reads, and cache writes)."
+const CACHE_HIT_HELP = "Share of prompt tokens read from cache."
 
 function cacheHitPercent({ input, cacheRead, cacheWrite }) {
   const promptTokens = input + cacheRead + cacheWrite
@@ -1108,6 +1101,26 @@ function cardCol(key, children, opts) {
   )
 }
 
+function quotaExpired(resetsAt, now) {
+  const reset = parseResetMs(resetsAt)
+  return reset != null && reset <= now
+}
+
+function detailRows(rows) {
+  return rows.map(([label, value], i) => compactRow(`detail-${i}`, label, value, "text-strong", "text-base"))
+}
+
+function detailsTooltip(key, trigger, title, rows, note) {
+  return ui.tooltip({ key, side: "top", gap: 5 }, [
+    trigger,
+    ui.col({ w: 228, px: 10, py: 8, gap: 5 }, [
+      ui.text(title, { size: 12, weight: "semibold", color: "text-strong" }),
+      ...detailRows(rows),
+      note ? ui.text(note, { ...CAPTION, wrap: true }) : null,
+    ]),
+  ])
+}
+
 function providerSectionHeader(key, title, kind, badgeText, badgeVariant, rightNode, iconColor) {
   return ui.row({ key, w: "full", justify: "between", align: "center", gap: 8 }, [
     ui.row({ gap: 6, align: "center", grow: 1, minW: 0 }, [
@@ -1145,11 +1158,13 @@ function t3Bar(remainPct, kind, isDark, options) {
 
   return ui.box(
     {
+      key: opts.key,
       w: "full",
       h: height,
       radius: 6,
       fill: tone.track,
       clip: 6,
+      help: opts.help,
     },
     [
       ui.row(
@@ -1226,21 +1241,47 @@ function quotaCard(key, label, remainPct, windowKey, resetsAt, options) {
         : "text-strong"
   const subLabel = opts.subLabel || "left"
   const displayValue = opts.valueText || `${pct}%`
-  const resetText = opts.badgeText || (resetsAt ? `\u21bb ${formatResetShort(resetsAt)}` : null)
-  const paceTip = pacePct != null
-    ? `Vertical marker: ${Math.round(pacePct)}% of window time remaining`
-    : null
+  const resetMs = parseResetMs(resetsAt)
+  const resetPassed = resetMs != null && resetMs <= Date.now()
+  const resetText = opts.badgeText || (resetPassed ? "Awaiting reset" : resetMs ? `\u21bb ${formatResetShort(resetMs)}` : null)
   const tokenText = opts.tokenText || null
   const tokenSubText = opts.tokenSubText || null
-  const tokenHelp = opts.tokenHelp || null
-  const combinedHelp = [opts.help, tokenHelp, paceTip].filter(Boolean).join("\n") || undefined
-  const tokenNode = tokenText
+  const tokenSummary = tokenText
     ? tokenSubText
       ? ui.col({ w: "full", gap: 2 }, [
           ui.text(tokenText, { size: 10, color: "text-muted", tabular: true, noWrap: true, truncate: true }),
           ui.text(tokenSubText, { size: 10, color: "text-faint", tabular: true, noWrap: true, truncate: true }),
         ])
       : ui.text(tokenText, { size: 10, color: "text-muted", tabular: true, noWrap: true, truncate: true })
+    : null
+  const tokenNode = tokenSummary
+    ? detailsTooltip(`${key}-estimate`, tokenSummary, "Local token estimate", opts.tokenRows || [], opts.tokenHelp)
+    : null
+  // Keep the full-width track in the card's layout. A rich tooltip adds an
+  // intrinsic-size wrapper, and the pinned fill cannot give that wrapper a width.
+  const meter = (height, showPill) => t3Bar(pct, kind, isDark, {
+    key: `${key}-meter`,
+    limited: opts.limited,
+    pacePct,
+    hideInnerPill: !showPill,
+    badgeText: resetText,
+    warnAt: warnLimit,
+    dangerAt: dangerLimit,
+    height,
+    help: [
+      `${displayValue} ${subLabel}`,
+      opts.freshness?.text === "Stale" ? "Last known reading" : null,
+      pacePct != null ? `Marker: ${Math.round(pacePct)}% of window time left` : null,
+      opts.help,
+    ].filter(Boolean).join(" · "),
+  })
+  const forecast = opts.forecast
+    ? ui.text(opts.forecast, {
+        ...CAPTION,
+        wrap: true,
+        color: "status-warning",
+        help: "Estimate from recent readings in this window. Usage can change.",
+      })
     : null
 
   if (stacked) {
@@ -1265,23 +1306,17 @@ function quotaCard(key, label, remainPct, windowKey, resetsAt, options) {
             ? ui.text(resetText, { size: 10, color: "text-muted", tabular: true, noWrap: true, pb: 3 })
             : null,
         ]),
-        t3Bar(pct, kind, isDark, {
-          limited: opts.limited,
-          pacePct,
-          hideInnerPill: true,
-          warnAt: warnLimit,
-          dangerAt: dangerLimit,
-          height: opts.height || 26,
-        }),
+        meter(opts.height || 26, false),
+        forecast,
         tokenNode,
       ],
-      { px: 12, py: 10, gap: 8, help: combinedHelp },
+      { px: 12, py: 10, gap: 8 },
     )
   }
 
   return ui.frame(
     CARD_FRAME,
-    { key, direction: "col", help: combinedHelp },
+    { key, direction: "col" },
     [
       ui.row({ w: "full", px: 12, py: 10, gap: 12, align: "center" }, [
         ui.col({ w: opts.leftWidth || 108, gap: 2, shrink: false }, [
@@ -1298,19 +1333,11 @@ function quotaCard(key, label, remainPct, windowKey, resetsAt, options) {
           ]),
         ]),
         ui.box({ grow: 1, minW: 0 }, [
-          t3Bar(pct, kind, isDark, {
-            limited: opts.limited,
-            resetsAt,
-            pacePct,
-            badgeText: opts.badgeText,
-            warnAt: warnLimit,
-            dangerAt: dangerLimit,
-            height: opts.height || 34,
-          }),
+          meter(opts.height || 34, true),
         ]),
       ]),
-      tokenNode
-        ? ui.col({ w: "full", px: 12, pb: 8 }, [tokenNode])
+      tokenNode || forecast
+        ? ui.col({ w: "full", px: 12, pb: 8, gap: 4 }, [forecast, tokenNode])
         : null,
     ],
   )
@@ -1380,9 +1407,9 @@ function heroStatPair(key, leftTitle, leftIcon, leftValue, leftSub, rightTitle, 
   ])
 }
 
-function compactRow(key, label, value, valueColor) {
+function compactRow(key, label, value, valueColor, labelColor) {
   return ui.row({ key, w: "full", justify: "between", align: "center", gap: 10 }, [
-    ui.text(label, { size: 11, color: "text-weak", grow: 1, minW: 0, truncate: true }),
+    ui.text(label, { size: 11, color: labelColor || "text-weak", grow: 1, minW: 0, truncate: true }),
     ui.text(value, { ...VALUE_TABULAR, size: 11, color: valueColor || "text-base", shrink: false, noWrap: true }),
   ])
 }
@@ -1413,6 +1440,9 @@ module.exports = plugin.defineWindow((ctx) => {
   const Theme = safeService(ctx, "Theme")
   const Toast = safeService(ctx, "Toast")
   const Dialog = safeService(ctx, "Dialog")
+  const System = safeService(ctx, "System")
+  const Servers = safeService(ctx, "Servers")
+  const Timeline = safeService(ctx, "Timeline")
   const Process = safeService(ctx, "Process")
   const Secrets = safeService(ctx, "Secrets")
 
@@ -1439,9 +1469,23 @@ module.exports = plugin.defineWindow((ctx) => {
 
   const changed = ctx.CreateSignal()
   const streamChanged = ctx.CreateSignal()
+  const clockChanged = ctx.CreateSignal()
   const liveUsage = new Map()
   const liveStream = new Map()
   const expandedProviders = new Set()
+  const openCodeReadings = new Map()
+  const quotaHistory = new Map()
+  const contextHistory = new Map()
+  const statsHistory = new Map()
+  let statsRange = STATS_RANGES[3]
+  let statsMetric = "tokens"
+  let chartHover = null
+  let dailyDetailsOpen = false
+  let csvBusy = false
+  let lastCsv = ""
+  let limitsVersion = 0
+  let statsVersion = 0
+  let contextVersion = 0
   let expandedProvidersVersion = 0
   let inactiveProvidersOpen = false
   let resourceVersion = 0
@@ -1458,6 +1502,7 @@ module.exports = plugin.defineWindow((ctx) => {
   let curlVersionCheck = null
   let planLabelsCorrupt = false
   let autoRefreshTimer = null
+  let panelClock = null
   let disposed = false
   let lastKnownSessionID = ""
   let refreshDeferred = false
@@ -1642,7 +1687,7 @@ module.exports = plugin.defineWindow((ctx) => {
       if (!showEstimates) return {}
       return {
         tokenText: "Calculating tokens...",
-        tokenHelp: "Waiting for local uncached token usage (excludes cache reads) and the provider percentage to calculate the estimated maximum.\nLocal usage only; other devices and web chats are not included.",
+        tokenHelp: "Waiting for local token usage and a provider reading.",
       }
     }
     const estimate = estimateQuotaTokens(used, pct, totalUsed)
@@ -1653,28 +1698,25 @@ module.exports = plugin.defineWindow((ctx) => {
       const displayMax = Math.max(cap.total, used)
       const remaining = Math.max(0, displayMax - used)
       const tokenSubText = quotaTotalSubText(used, totalUsed, displayMax)
-      const basis = cap.method === "median"
-        ? `median of ${cap.samples} windows`
-        : `best local reading (${formatPctForTip(cap.maxPct)}% used)`
-      const currentNote = pct != null && pct > 0
-        ? ` (${quotaPctNote(pct)})`
-        : ""
-      const usageNote = totalUsed != null && totalUsed > used
-        ? `${exact(used)} uncached · ${exact(totalUsed)} total incl. cache`
-        : `${exact(used)} uncached`
-      const ratioNote = tokenSubText ? " Total left is scaled by your current cache ratio." : ""
       return {
         tokenText: `~${exact(remaining)} / ~${exact(displayMax)} uncached left`,
         tokenSubText,
-        tokenHelp: `Estimated remaining from ${basis}${currentNote}: ~${exact(remaining)} left of ~${exact(displayMax)} uncached max.${ratioNote}\nWindow usage: ${usageNote}.\nLocal usage only; other devices and web chats are not included.`,
+        tokenRows: [
+          ["Uncached used", exact(used)],
+          ...(totalUsed > used ? [["Total used", exact(totalUsed)]] : []),
+          ...(pct == null ? [] : [["Quota used", `${formatPctForTip(pct)}%`]]),
+        ],
+        tokenHelp: cap.method === "median"
+          ? `Local estimate from ${cap.samples} quota windows.`
+          : "Local estimate from the strongest reading in this window.",
       }
     }
     if (estimate) {
-      return { tokenText: estimate.tokenText, tokenSubText: estimate.tokenSubText, tokenHelp: estimate.tokenHelp }
+      return estimate
     }
     return {
       tokenText: "Calculating tokens...",
-      tokenHelp: `Token counts appear once local uncached usage (excludes cache reads) and a provider percentage of at least 1% are recorded for this window.\nLocal usage only; other devices and web chats are not included.`,
+      tokenHelp: "Waiting for local usage and at least 1% of the quota used.",
     }
   }
 
@@ -1840,6 +1882,47 @@ module.exports = plugin.defineWindow((ctx) => {
     custom: { status: "idle", configured: false, url: "", accounts: [], error: null, updatedAt: 0 },
   }
 
+  function freshness(reading, now, expired = false) {
+    const updatedAt = reading.updatedAt || 0
+    const tooOld = now - updatedAt > Math.max(90, getRefreshMin() * 120) * 1000
+    if (reading.status === "loading" && !updatedAt) return { text: "Checking", updatedAt }
+    if (!updatedAt) return { text: "Unavailable", updatedAt }
+    if (expired || reading.status === "error") return { text: "Stale", updatedAt }
+    if (reading.live === false) return { text: "Snapshot", updatedAt }
+    return { text: tooOld ? "Stale" : "Live", updatedAt }
+  }
+
+  function freshnessBadge(info) {
+    return ui.box({ shrink: false, help: info.updatedAt ? `Last successful reading: ${formatAge(info.updatedAt)}` : info.text }, [
+      ui.badge({ text: info.text, variant: info.text === "Stale" || info.text === "Unavailable" ? "warning" : "subtle" }),
+    ])
+  }
+
+  function quotaReading(key, info, used, resetsAt, now) {
+    if (info.text !== "Live") return { freshness: info }
+    const reset = parseResetMs(resetsAt)
+    const samples = quotaSamples(quotaHistory.get(key), reset, info.updatedAt, used)
+    if (!samples) return { freshness: info }
+    setBounded(quotaHistory, key, samples, 180)
+    const projection = quotaForecast(samples, now)
+    if (!projection || projection.eta >= projection.reset) return { freshness: info }
+    const time = formatResetShort(projection.eta)
+    const forecast = projection.eta <= now
+      ? "At this pace: limit may be near"
+      : `At this pace: limit in ${time.startsWith("<") ? time : `~${time}`}, before reset`
+    return { freshness: info, forecast }
+  }
+
+  function readOpenCodeLimits(resource, serverKey, now) {
+    let reading = openCodeReadings.get(serverKey) || { data: null, updatedAt: 0 }
+    const revision = `${limitsVersion}:${resource?.generation}`
+    if (resource?.status === "ready" && resource.json?.data && reading.revision !== revision) {
+      reading = { data: resource.json.data, updatedAt: now, revision }
+      setBounded(openCodeReadings, serverKey, reading, 16)
+    }
+    return { ...reading, status: resource?.error ? "error" : resource?.status }
+  }
+
   function isAnyExternalLoading() {
     return Boolean(external.busy.agy || external.busy.codex || external.busy.deepseek || external.busy.custom)
   }
@@ -1874,17 +1957,32 @@ module.exports = plugin.defineWindow((ctx) => {
     })
   }
 
+  function schedulePanelClock(sessionID) {
+    if (panelClock != null || typeof task === "undefined" || !task.delay) return
+    panelClock = task.delay(10, () => {
+      panelClock = null
+      if (!disposed && (!sessionID || Layout.PanelState(PANEL_ID, sessionID) === "visible")) clockChanged.Fire()
+    })
+  }
+
   if (ctx.Disposing && typeof ctx.Disposing.Connect === "function") {
     ctx.Disposing.Connect(() => {
       disposed = true
       cancelAutoRefreshTimer()
+      if (panelClock != null && typeof task !== "undefined" && task.cancel) task.cancel(panelClock)
     })
   }
   deepSeekCredentialState?.Changed.Connect(({ busy }) => {
-    if (!busy && !disposed) refreshDeepSeek().finally(bumpExternal)
+    if (disposed) return
+    external.deepseek = { status: "idle", configured: false, available: false, balances: [], error: null, updatedAt: 0 }
+    bumpExternal()
+    if (!busy) refreshDeepSeek().finally(bumpExternal)
   })
   customCredentialState?.Changed.Connect(({ busy }) => {
-    if (!busy && !disposed) refreshCustomQuota().finally(bumpExternal)
+    if (disposed) return
+    external.custom = { status: "idle", configured: false, url: "", accounts: [], error: null, updatedAt: 0 }
+    bumpExternal()
+    if (!busy) refreshCustomQuota().finally(bumpExternal)
   })
 
   function getActiveTab() {
@@ -2006,6 +2104,7 @@ module.exports = plugin.defineWindow((ctx) => {
   Server.OnEvent("session.step.ended").Connect((event) => {
     const data = eventPayload(event)
     if (!data || !data.sessionID) return
+    invalidateContext(data.sessionID)
     const st = getStream(data.sessionID)
     const msgId = String(data.assistantMessageID || "")
     if (!msgId || !st.messageId || st.messageId === msgId) {
@@ -2021,6 +2120,16 @@ module.exports = plugin.defineWindow((ctx) => {
     }
     fireStreamThrottled(st, true)
   })
+
+  Server.OnEvent("session.compaction.ended").Connect((event) => {
+    invalidateContext(eventPayload(event)?.sessionID)
+  })
+
+  function invalidateContext(sessionID) {
+    if (!sessionID || sessionID !== lastKnownSessionID) return
+    contextVersion += 1
+    changed.Fire()
+  }
 
   for (const evName of ["session.step.failed", "session.step.interrupted", "session.execution.succeeded", "session.execution.failed", "session.execution.interrupted", "session.idle"]) {
     Server.OnEvent(evName).Connect((event) => {
@@ -2045,6 +2154,7 @@ module.exports = plugin.defineWindow((ctx) => {
   }
 
   async function refreshAgy() {
+    if (external.busy.agy) return
     const gen = ++external.gen.agy
     if (isWeb || !Process || typeof Process.RunAsync !== "function") {
       external.busy.agy = false
@@ -2062,19 +2172,19 @@ module.exports = plugin.defineWindow((ctx) => {
       if (disposed || gen !== external.gen.agy) return
       if (!result || !result.ok) {
         const msg = result && result.timedOut ? "Timed out" : "agy CLI unavailable"
-        external.agy = { status: "error", groups: [], error: msg, updatedAt: Date.now() }
+        external.agy = { ...external.agy, status: "error", error: msg }
         return
       }
       const parsed = parseAgyUsage(result.stdout)
-      external.agy = {
-        status: parsed.error ? "error" : "ready",
+      external.agy = parsed.error ? { ...external.agy, status: "error", error: parsed.error } : {
+        status: "ready",
         groups: parsed.groups,
         error: parsed.error,
         updatedAt: Date.now(),
       }
     } catch (err) {
       if (disposed || gen !== external.gen.agy) return
-      external.agy = { status: "error", groups: [], error: sanitizeError(err, "agy CLI error"), updatedAt: Date.now() }
+      external.agy = { ...external.agy, status: "error", error: sanitizeError(err, "agy CLI error") }
     } finally {
       if (gen === external.gen.agy) external.busy.agy = false
     }
@@ -2114,6 +2224,11 @@ module.exports = plugin.defineWindow((ctx) => {
       const result = await runReader(isWindows ? CODEX_READ_SCRIPT_WIN : CODEX_READ_SCRIPT_POSIX)
       if (disposed || gen !== external.gen.codex) return
       const parsed = parseCodexUsage(result?.ok ? result.stdout : "")
+      if (external.codex.updatedAt > 0 && (external.codex.updatedAt > parsed.updatedAt
+        || (external.codex.live && external.codex.updatedAt === parsed.updatedAt))) {
+        external.codex = { ...external.codex, status: "error" }
+        return
+      }
       external.codex = {
         ...parsed,
         status: parsed.windows.length ? "ready" : liveAttempted ? "live-unavailable" : "empty",
@@ -2121,7 +2236,7 @@ module.exports = plugin.defineWindow((ctx) => {
       }
     } catch {
       if (disposed || gen !== external.gen.codex) return
-      external.codex = {
+      external.codex = external.codex.updatedAt > 0 ? { ...external.codex, status: "error" } : {
         status: liveAttempted ? "live-unavailable" : "empty",
         plan: "",
         windows: [],
@@ -2149,7 +2264,7 @@ module.exports = plugin.defineWindow((ctx) => {
     } catch {
       if (!current()) return
       external.busy.deepseek = false
-      external.deepseek = { status: "error", configured: false, available: false, balances: [], error: "Credential storage access denied", updatedAt: 0 }
+      external.deepseek = { ...external.deepseek, status: "error", error: "Credential storage access denied" }
       return
     }
     if (!current()) return
@@ -2160,7 +2275,7 @@ module.exports = plugin.defineWindow((ctx) => {
     }
     if (isWeb || !Process || typeof Process.RunAsync !== "function") {
       external.busy.deepseek = false
-      external.deepseek = { status: "unavailable", configured: true, available: false, balances: [], error: "Local network helper unavailable", updatedAt: 0 }
+      external.deepseek = { ...external.deepseek, status: "error", configured: true, error: "Local network helper unavailable" }
       return
     }
     external.busy.deepseek = true
@@ -2184,7 +2299,7 @@ module.exports = plugin.defineWindow((ctx) => {
       }
     } catch (err) {
       if (!current()) return
-      external.deepseek = { status: "error", configured: true, available: false, balances: [], error: sanitizeError(err, "Balance check failed"), updatedAt: Date.now() }
+      external.deepseek = { ...external.deepseek, status: "error", configured: true, error: sanitizeError(err, "Balance check failed") }
     } finally {
       if (gen === external.gen.deepseek) external.busy.deepseek = false
     }
@@ -2212,7 +2327,7 @@ module.exports = plugin.defineWindow((ctx) => {
       }
       display = check.display
       if (!Process || typeof Process.RunAsync !== "function") throw new Error("Local network helper unavailable.")
-      external.custom = { status: "loading", configured: true, url: display, accounts: [], error: null, updatedAt: 0 }
+      external.custom = { ...external.custom, status: "loading", configured: true, url: display, error: null }
       const json = await readQuotaEndpoint(check, config.token, current)
       if (!current()) return
       if (!Array.isArray(json?.accounts)) throw new Error("Source did not return valid quota accounts.")
@@ -2226,7 +2341,7 @@ module.exports = plugin.defineWindow((ctx) => {
       }
     } catch (err) {
       if (!current()) return
-      external.custom = { status: "error", configured: true, url: display, accounts: [], error: sanitizeError(err, "Source check failed"), updatedAt: Date.now() }
+      external.custom = { ...external.custom, status: "error", configured: true, url: display || external.custom.url, error: sanitizeError(err, "Source check failed") }
     } finally {
       if (gen === external.gen.custom) external.busy.custom = false
     }
@@ -2234,13 +2349,10 @@ module.exports = plugin.defineWindow((ctx) => {
 
   function refreshAll(forceServer) {
     if (disposed) return Promise.resolve()
+    limitsVersion += 1
+    statsVersion += 1
     if (forceServer) {
       resourceVersion += 1
-      Server.Invalidate("/api/experimental/usage/limits")
-      Server.Invalidate("/api/experimental/session/stats")
-      Server.Invalidate("/api/provider")
-      Server.Invalidate("/api/integration")
-      Server.Invalidate("/api/experimental/session/")
     }
     external.initialized = true
     bumpExternal()
@@ -2381,8 +2493,10 @@ module.exports = plugin.defineWindow((ctx) => {
   }
 
   // ── Limits tab sections (T3 Code-calm: quotas & balances only) ────────────
-  function renderOpenCodeSection(limitsData, isDark, stacked, tokenUsage) {
+  function renderOpenCodeSection(reading, isDark, stacked, tokenUsage, serverKey, now) {
+    const limitsData = reading.data
     if (!limitsData) return null
+    const info = freshness(reading, now)
     const cards = []
     if (limitsData.go) {
       const go = limitsData.go
@@ -2395,9 +2509,11 @@ module.exports = plugin.defineWindow((ctx) => {
         if (!meter) continue
         const usedPct = finiteOrNull(meter.percent)
         if (usedPct == null) continue
+        const meterInfo = freshness(reading, now, quotaExpired(meter.resetsAt, now))
         cards.push(quotaCard(id, label, clamp(100 - usedPct, 0, 100), winKey, meter.resetsAt, {
           kind: "opencode", isDark, stacked, limited: Boolean(meter.limited),
-          ...quotaTokenOptionsFor(`opencode:${winKey}`, tokenUsage && tokenUsage[id], usedPct, meter.resetsAt),
+          ...quotaReading(`opencode:${serverKey}:${id}`, meterInfo, usedPct, meter.resetsAt, now),
+          ...(meterInfo.text === "Live" && quotaTokenOptionsFor(`opencode:${winKey}`, tokenUsage[id], usedPct, meter.resetsAt)),
         }))
       }
     }
@@ -2417,11 +2533,7 @@ module.exports = plugin.defineWindow((ctx) => {
           : modelNames.length > 1
             ? `${modelNames.length} models`
             : b.id
-      const helpLines = [
-        `${moneyExact(spent)} spent of ${moneyExact(limit)}`,
-        modelNames.length > 1 ? `Models: ${modelNames.join(", ")}` : null,
-        b.scope === "each" ? "Per-model budget limit" : null,
-      ].filter(Boolean).join("\n")
+      const meterInfo = freshness(reading, now, quotaExpired(b.resetsAt, now))
       cards.push(quotaCard(`budget-${b.id}`, label, remainPct, "monthly", b.resetsAt, {
         kind: "opencode",
         isDark,
@@ -2430,14 +2542,15 @@ module.exports = plugin.defineWindow((ctx) => {
         valueText: moneyExact(remaining),
         subLabel: `/ ${moneyExact(limit)}`,
         leftWidth: 124,
-        help: helpLines,
-        ...quotaTokenOptionsFor(`budget:${b.id}`, tokenUsage && tokenUsage[`budget-${b.id}`], limit > 0 ? (spent / limit) * 100 : 0, b.resetsAt),
+        help: b.scope === "each" ? "This budget applies to each model separately." : undefined,
+        ...quotaReading(`budget:${serverKey}:${b.id}:${limit}`, meterInfo, (spent / limit) * 100, b.resetsAt, now),
+        ...(meterInfo.text === "Live" && quotaTokenOptionsFor(`budget:${b.id}`, tokenUsage[`budget-${b.id}`], (spent / limit) * 100, b.resetsAt)),
       }))
     }
 
     if (cards.length === 0) return null
     return ui.col({ key: "section-opencode", w: "full", gap: 6 }, [
-      providerSectionHeader("hdr-opencode", resolveProviderName("opencode", "OpenCode Go"), "opencode", resolvePlanBadge("opencode", ""), "subtle", null, providerTone("opencode", isDark).accent),
+      providerSectionHeader("hdr-opencode", resolveProviderName("opencode", "OpenCode Go"), "opencode", resolvePlanBadge("opencode", ""), "subtle", freshnessBadge(info), providerTone("opencode", isDark).accent),
       ...cards,
     ])
   }
@@ -2453,15 +2566,13 @@ module.exports = plugin.defineWindow((ctx) => {
     }
     if (codex.status === "live-unavailable") {
       return ui.col({ key: "section-codex", w: "full", gap: 6 }, [
-        providerSectionHeader("hdr-codex", codexTitle, "codex", resolvePlanBadge("codex", ""), "subtle", null, providerTone("codex", isDark).accent),
+        providerSectionHeader("hdr-codex", codexTitle, "codex", resolvePlanBadge("codex", ""), "subtle", freshnessBadge(freshness(codex, now)), providerTone("codex", isDark).accent),
         emptyCard("codex-unavailable", "Live Codex limits unavailable", "Check that the Codex CLI is signed in with ChatGPT. Token Tracker will retry automatically."),
       ])
     }
     if (codex.windows.length === 0) return null
 
-    const source = codex.live ? "Codex account" : "Local Codex snapshot"
-    const snapshotHelp = codex.updatedAt > 0 ? `${source} (${formatAge(codex.updatedAt)})` : source
-    const status = codex.live ? "Live" : "Snapshot"
+    const info = freshness(codex, now)
     const cards = sortQuotaWindows(codex.windows, (w) => w && w.windowKey, (w) => w && w.label, (w) => w && w.windowMinutes).map((w) => {
       if (w.resetsAt != null && w.resetsAt <= now) {
         return cardCol(`codex-${w.id}`, [
@@ -2472,7 +2583,7 @@ module.exports = plugin.defineWindow((ctx) => {
             : "Live limits unavailable. Check your Codex CLI sign-in.", CAPTION),
         ], {
           gap: 4,
-          help: `${snapshotHelp}\nLast snapshot: ${w.remainingPct}% left before reset.`,
+          help: `Before reset: ${w.remainingPct}% left.`,
         })
       }
       return quotaCard(`codex-${w.id}`, w.label, w.remainingPct, w.windowKey, w.resetsAt, {
@@ -2481,18 +2592,19 @@ module.exports = plugin.defineWindow((ctx) => {
         stacked,
         windowMinutes: w.windowMinutes,
         limited: w.remainingPct <= 0,
-        help: snapshotHelp,
-        ...quotaTokenOptionsFor(`codex${codex.plan ? `:${codex.plan.toLowerCase()}` : ""}:${w.windowKey || w.windowMinutes || w.id}`, tokenUsage && tokenUsage[`codex-${w.id}`], w.usedPct != null ? w.usedPct : 100 - w.remainingPct, w.resetsAt),
+        help: codex.live ? undefined : "Read from the local Codex session history.",
+        ...quotaReading(`codex:${codex.plan}:${w.id}`, info, w.usedPct ?? 100 - w.remainingPct, w.resetsAt, now),
+        ...((info.text === "Live" || info.text === "Snapshot") && quotaTokenOptionsFor(`codex${codex.plan ? `:${codex.plan.toLowerCase()}` : ""}:${w.windowKey || w.windowMinutes || w.id}`, tokenUsage[`codex-${w.id}`], w.usedPct ?? 100 - w.remainingPct, w.resetsAt)),
       })
     })
 
     return ui.col({ key: "section-codex", w: "full", gap: 6 }, [
-      providerSectionHeader("hdr-codex", codexTitle, "codex", resolvePlanBadge("codex", codex.plan), "subtle", ui.badge({ text: status, variant: "subtle" }), providerTone("codex", isDark).accent),
+      providerSectionHeader("hdr-codex", codexTitle, "codex", resolvePlanBadge("codex", codex.plan), "subtle", freshnessBadge(info), providerTone("codex", isDark).accent),
       ...cards,
     ])
   }
 
-  function renderAgySection(isDark, stacked, tokenUsage) {
+  function renderAgySection(isDark, stacked, tokenUsage, now, connected) {
     const agy = external.agy
     const agyTitle = resolveProviderName("agy", "Antigravity")
     if (agy.status === "loading" && agy.groups.length === 0) {
@@ -2501,8 +2613,12 @@ module.exports = plugin.defineWindow((ctx) => {
         emptyCard("agy-loading", "Checking local agy usage...", null),
       ])
     }
-    if (agy.status === "unavailable" || agy.status === "error" || agy.groups.length === 0) {
-      return null
+    const info = freshness(agy, now)
+    if (!agy.groups.length) {
+      return connected ? ui.col({ key: "section-agy-empty", w: "full", gap: 6 }, [
+        providerSectionHeader("hdr-agy-empty", agyTitle, "agy", "", "subtle", freshnessBadge(info), providerTone("agy", isDark).accent),
+        emptyCard("agy-unavailable", "No quota readings", agy.error || "Check the local Antigravity CLI."),
+      ]) : null
     }
 
     const cards = []
@@ -2510,33 +2626,35 @@ module.exports = plugin.defineWindow((ctx) => {
       const g = agy.groups[gi]
       for (const b of sortQuotaWindows(g.buckets, (x) => x && x.windowKey, (x) => x && x.label, () => null)) {
         const cardLabel = b.label
+        const meterInfo = freshness(agy, now, quotaExpired(b.resetsAt, now))
         cards.push(
           quotaCard(`agy-${gi}-${b.id}`, cardLabel, b.remainingPct, b.windowKey, b.resetsAt, {
             kind: guessProviderKind(`${g.name} ${b.label}`),
             isDark,
             stacked,
             limited: b.remainingPct <= 0,
-            help: b.description || undefined,
-            ...quotaTokenOptionsFor(`agy:${g.id || gi}:${b.windowKey || b.id}`, tokenUsage && tokenUsage[`agy-${gi}-${b.id}`], b.usedPct != null ? b.usedPct : 100 - b.remainingPct, b.resetsAt),
+            ...quotaReading(`agy:${g.id || gi}:${b.id}`, meterInfo, b.usedPct ?? 100 - b.remainingPct, b.resetsAt, now),
+            ...(meterInfo.text === "Live" && quotaTokenOptionsFor(`agy:${g.id || gi}:${b.windowKey || b.id}`, tokenUsage[`agy-${gi}-${b.id}`], b.usedPct ?? 100 - b.remainingPct, b.resetsAt)),
           }),
         )
       }
     }
 
     return ui.col({ key: "section-agy", w: "full", gap: 6 }, [
-      providerSectionHeader("hdr-agy", agyTitle, "agy", resolvePlanBadge("agy", ""), "subtle", null, providerTone("agy", isDark).accent),
+      providerSectionHeader("hdr-agy", agyTitle, "agy", resolvePlanBadge("agy", ""), "subtle", freshnessBadge(info), providerTone("agy", isDark).accent),
       ...cards,
     ])
   }
 
-  function renderDeepSeekSection(view, isDark, hasDeepSeekProvider, deepseekLocalUsage) {
+  function renderDeepSeekSection(view, isDark, hasDeepSeekProvider, deepseekLocalUsage, now) {
     const ds = external.deepseek
     const dsAccent = providerTone("deepseek", isDark).accent
     const dsTitle = resolveProviderName("deepseek", "DeepSeek")
     if (!ds.configured && !hasDeepSeekProvider) return null
-    if (ds.error) {
+    const info = freshness(ds, now)
+    if (ds.error && !ds.updatedAt) {
       return ui.col({ key: "section-ds-err", w: "full", gap: 6 }, [
-        providerSectionHeader("hdr-ds-err", dsTitle, "deepseek", "Unavailable", "subtle", null, dsAccent),
+        providerSectionHeader("hdr-ds-err", dsTitle, "deepseek", "", "subtle", freshnessBadge(info), dsAccent),
         emptyCard("ds-err-card", "Balance unavailable", ds.error),
       ])
     }
@@ -2549,8 +2667,9 @@ module.exports = plugin.defineWindow((ctx) => {
           [
             ui.row({ w: "full", justify: "between", align: "center", gap: 8 }, [
               ui.text("Balance not connected", { size: 12, color: "text-weak", grow: 1, minW: 0, truncate: true }),
-              ui.button({
-                text: "Connect balance",
+               ui.button({
+                 text: "Connect balance",
+                help: "Open Options to add a DeepSeek key.",
                 size: "small",
                 variant: "ghost-muted",
                 onPress: view.Handler(() => {
@@ -2578,7 +2697,7 @@ module.exports = plugin.defineWindow((ctx) => {
         "deepseek",
         ds.available ? resolvePlanBadge("deepseek", "API") : "Exhausted",
         ds.available ? "subtle" : "danger",
-        null,
+        freshnessBadge(info),
         dsAccent,
       ),
       ...ds.balances.map((b, i) => {
@@ -2589,9 +2708,11 @@ module.exports = plugin.defineWindow((ctx) => {
         const tokenSubText = left != null && totalLeft != null && totalLeft > left
           ? `~${exact(totalLeft)} total left`
           : null
-        const tokenHelp = left != null
-          ? `Estimated tokens left from wallet balance using your local priced DeepSeek rate (${moneyExact(deepseekLocalUsage.pricedCost)} for ${exact(deepseekLocalUsage.pricedUncachedTokens)} uncached · ${exact(deepseekLocalUsage.pricedTokens)} total incl. cache; excludes $0/unpriced rows). Actual usage varies by model, cache hits, and peak/off-peak pricing.`
-          : "Waiting for priced local DeepSeek usage and cost data to estimate tokens left from your wallet balance."
+        const tokenRows = left == null ? [] : [
+          ["Local priced spend", moneyExact(deepseekLocalUsage.pricedCost)],
+          ["Uncached tokens", exact(deepseekLocalUsage.pricedUncachedTokens)],
+          ["Total with cache", exact(deepseekLocalUsage.pricedTokens)],
+        ]
         return cardCol(
           `ds-bal-${i}`,
           [
@@ -2616,14 +2737,16 @@ module.exports = plugin.defineWindow((ctx) => {
                   : null,
               ]),
             ]),
-            getShowTokenEstimates()
-              ? ui.col({ w: "full", gap: 2, help: tokenHelp }, [
-                  ui.text(tokenText, { size: 10, color: "text-muted", tabular: true, noWrap: true, truncate: true }),
-                  tokenSubText
-                    ? ui.text(tokenSubText, { size: 10, color: "text-faint", tabular: true, noWrap: true, truncate: true })
-                    : null,
-                ])
-              : null,
+              getShowTokenEstimates() && isUsd && info.text === "Live"
+                ? detailsTooltip(`ds-estimate-${i}`, ui.col({ w: "full", gap: 2 }, [
+                    ui.text(tokenText, { size: 10, color: "text-muted", tabular: true, noWrap: true, truncate: true }),
+                    tokenSubText
+                      ? ui.text(tokenSubText, { size: 10, color: "text-faint", tabular: true, noWrap: true, truncate: true })
+                      : null,
+                  ]), "Wallet token estimate", tokenRows, left == null
+                    ? "Waiting for local DeepSeek usage with a reported cost."
+                    : "Based on local priced usage. Actual rates vary by model and cache.")
+                : null,
           ],
           { px: 12, py: 10, gap: 8 },
         )
@@ -2631,7 +2754,7 @@ module.exports = plugin.defineWindow((ctx) => {
     ])
   }
 
-  function renderCustomSections(isDark, stacked, tokenUsage) {
+  function renderCustomSections(isDark, stacked, tokenUsage, now) {
     const custom = external.custom
     if (!custom.configured || custom.status === "unconfigured" || custom.status === "idle") {
       return []
@@ -2643,10 +2766,11 @@ module.exports = plugin.defineWindow((ctx) => {
     } catch {
       // Keep fallback
     }
-    if (custom.status === "error") {
+    const info = freshness(custom, now)
+    if (custom.status === "error" && !custom.accounts.length) {
       return [
         ui.col({ key: "section-custom-err", w: "full", gap: 6 }, [
-          providerSectionHeader("hdr-custom-err", hostLabel, null, "Error", "danger", null),
+          providerSectionHeader("hdr-custom-err", hostLabel, null, "", "subtle", freshnessBadge(info)),
           cardCol("custom-err-card", [
             ui.text(custom.error || "Could not load source", { size: 11, color: "status-danger", wrap: true }),
           ]),
@@ -2673,18 +2797,20 @@ module.exports = plugin.defineWindow((ctx) => {
           kind,
           resolvePlanBadge(labelKey, autoBadge),
           "subtle",
-          null,
+          freshnessBadge(info),
           providerTone(kind, isDark).accent,
         ),
-        ...sortQuotaWindows(acc.windows, (x) => x && x.windowKey, (x) => x && x.label, () => null).map((w) =>
-          quotaCard(`cw-${acc.id}-${w.id}`, w.label, w.remainingPct, w.windowKey, w.resetsAt, {
+        ...sortQuotaWindows(acc.windows, (x) => x && x.windowKey, (x) => x && x.label, () => null).map((w) => {
+          const meterInfo = freshness(custom, now, quotaExpired(w.resetsAt, now))
+          return quotaCard(`cw-${acc.id}-${w.id}`, w.label, w.remainingPct, w.windowKey, w.resetsAt, {
             kind: guessProviderKind(`${acc.label} ${w.label}`),
             isDark,
             stacked,
             limited: w.usedPct >= 100,
-            ...quotaTokenOptionsFor(`custom:${acc.id}:${w.windowKey || w.id}`, tokenUsage && tokenUsage[`cw-${acc.id}-${w.id}`], w.usedPct, w.resetsAt),
-          }),
-        ),
+            ...quotaReading(`custom:${customCredentialState?.Get().revision}:${acc.id}:${w.id}`, meterInfo, w.usedPct, w.resetsAt, now),
+            ...(meterInfo.text === "Live" && quotaTokenOptionsFor(`custom:${acc.id}:${w.windowKey || w.id}`, tokenUsage[`cw-${acc.id}-${w.id}`], w.usedPct, w.resetsAt)),
+          })
+        }),
       ])
     })
   }
@@ -2729,6 +2855,8 @@ module.exports = plugin.defineWindow((ctx) => {
         ui.switch({
           key: `${key}-sw`,
           checked,
+          label: title,
+          help: subtitle,
           onChange: view.Handler((event) => {
             const next = event && typeof event.checked === "boolean" ? event.checked : !checked
             onToggle(next)
@@ -2754,6 +2882,7 @@ module.exports = plugin.defineWindow((ctx) => {
               ui.row({ gap: 4, align: "center", shrink: false }, [
                 ui.button({
                   text: dsConfigured ? "Update key" : "Add key",
+                  help: dsConfigured ? "Replace the saved DeepSeek key." : "Connect a DeepSeek wallet balance.",
                   size: "small",
                   variant: dsConfigured ? "ghost-muted" : "outline",
                   onPress: view.Handler(() => {
@@ -2763,6 +2892,7 @@ module.exports = plugin.defineWindow((ctx) => {
                 dsConfigured
                   ? ui.button({
                       text: "Remove",
+                      help: "Remove the saved DeepSeek key after confirmation.",
                       size: "small",
                       variant: "ghost-muted",
                       onPress: view.Handler(() => {
@@ -2794,6 +2924,7 @@ module.exports = plugin.defineWindow((ctx) => {
               ui.row({ gap: 4, align: "center", shrink: false }, [
                 ui.button({
                   text: customConfigured ? "Edit" : "Add",
+                  help: "Configure a T3 Code v1 quota endpoint.",
                   size: "small",
                   variant: customConfigured ? "ghost-muted" : "outline",
                   onPress: view.Handler(() => {
@@ -2803,6 +2934,7 @@ module.exports = plugin.defineWindow((ctx) => {
                 customConfigured
                   ? ui.button({
                       text: "Remove",
+                      help: "Remove the saved quota endpoint after confirmation.",
                       size: "small",
                       variant: "ghost-muted",
                       onPress: view.Handler(() => {
@@ -2834,6 +2966,7 @@ module.exports = plugin.defineWindow((ctx) => {
               ui.text("Thousands separator", { size: 12, color: "text-base" }),
               ui.tabs({
                 value: numSep === "," ? "comma" : "dot",
+                help: "Choose how thousands are separated in usage counts.",
                 variant: "pill",
                 size: "small",
                 items: [
@@ -2862,6 +2995,7 @@ module.exports = plugin.defineWindow((ctx) => {
               ]),
               ui.tabs({
                 value: String(refreshMin),
+                help: "Choose how often usage and quotas refresh while the panel is open.",
                 variant: "pill",
                 size: "small",
                 items: [
@@ -2922,6 +3056,8 @@ module.exports = plugin.defineWindow((ctx) => {
                   ]),
                   ui.button({
                     text: "Edit",
+                    label: `Edit ${shownName}`,
+                    help: "Change the provider label or plan badge.",
                     size: "small",
                     variant: "ghost-muted",
                     onPress: view.Handler(() => {
@@ -2959,7 +3095,7 @@ module.exports = plugin.defineWindow((ctx) => {
   }
 
   // ── Session tab (unified calm style + segmented bar + clear context) ─────
-  function renderSessionTab(view, usage, contextRes, contextData, sessionID, isDark, stacked) {
+  function renderSessionTab(view, usage, contextRes, contextData, recentContext, sessionID, isDark, stacked) {
     if (!sessionID) {
       return emptyCard("no-session", "No active session", "Open a session to inspect its token and context window breakdown.")
     }
@@ -3003,25 +3139,13 @@ module.exports = plugin.defineWindow((ctx) => {
       { key: "cw", label: "Cache write", value: u.cacheWrite, color: segColors.cacheWrite },
     ]
 
-    const deepRows = []
-    if (win) {
-      if (win.compactionTrigger > 0) deepRows.push(compactRow("ctx-comp", "Compaction trigger", exact(win.compactionTrigger)))
-      if (win.reserve > 0) deepRows.push(compactRow("ctx-res", "Reserved output", exact(win.reserve)))
-      if (buckets.length > 0 && deepRows.length > 0) deepRows.push(ui.divider({ key: "ctx-div" }))
-      for (const b of buckets) {
-        deepRows.push(compactRow(`ctx-b-${b.id}`, prettyBucketName(b.id), `${exact(b.tokens)} (${b.count})`))
-      }
-    }
+    const contextSettings = [
+      win?.compactionTrigger > 0 ? compactRow("ctx-comp", "Compaction trigger", exact(win.compactionTrigger)) : null,
+      win?.reserve > 0 ? compactRow("ctx-res", "Reserved output", exact(win.reserve)) : null,
+    ].filter(Boolean)
 
     const ctxFillKind = usedPct >= 90 ? "danger" : usedPct >= 75 ? "warn" : "default"
     const ctxTone = providerTone(ctxFillKind, isDark)
-    const ctxHelp = win
-      ? [
-          `Used: ${exact(win.measured)} / ${exact(win.limit)} tokens`,
-          win.compactionTrigger > 0 ? `Compaction trigger: ${exact(win.compactionTrigger)} tokens` : null,
-          win.reserve > 0 ? `Reserved output: ${exact(win.reserve)} tokens` : null,
-        ].filter(Boolean).join("\n")
-      : undefined
 
     return ui.col({ key: "tab-session", w: "full", gap: 14 }, [
       heroStatPair(
@@ -3074,7 +3198,17 @@ module.exports = plugin.defineWindow((ctx) => {
                     noWrap: true,
                   }),
                 ]),
-                ui.box({ w: "full", h: stacked ? 14 : 16, radius: 4, fill: ctxTone.track, clip: 4 }, [
+                ui.box({
+                  key: "context-meter",
+                  w: "full",
+                  h: stacked ? 14 : 16,
+                  radius: 4,
+                  fill: ctxTone.track,
+                  clip: 4,
+                  help: win.compactionTrigger > 0
+                    ? `Compaction marker: ${exact(win.compactionTrigger)} tokens`
+                    : `${exact(win.measured)} prompt tokens measured`,
+                }, [
                   ui.row({ w: "full", h: "full", gap: 0, pin: { left: 0, top: 0, right: 0, bottom: 0 } }, [
                     usedPct > 0 ? ui.box({ h: "full", grow: usedPct, fill: ctxTone.fill }) : null,
                     usedPct < 100 ? ui.box({ h: "full", grow: 100 - usedPct }) : null,
@@ -3092,50 +3226,28 @@ module.exports = plugin.defineWindow((ctx) => {
                     : null,
                 ]),
               ],
-              { px: 12, py: 10, gap: 8, help: ctxHelp },
+              { px: 12, py: 10, gap: 8 },
             ),
-            deepRows.length > 0
+            contextSettings.length > 0 || buckets.length > 0
               ? cardCol(
                   "ctx-details-wrap",
                   [
-                    ui.row(
-                      {
-                        key: "ctx-details-hdr",
-                        w: "full",
-                        justify: "between",
-                        align: "center",
-                        gap: 8,
-                        px: 4,
-                        py: 4,
-                        radius: 6,
-                        hover: "surface-2",
-                        cursor: "pointer",
-                        onPress: view.Handler(() => {
-                          setCtxExpanded(!ctxExpanded)
-                        }),
-                      },
-                      [
-                        ui.row({ gap: 6, align: "center", grow: 1, minW: 0 }, [
-                          ui.icon("context", { size: 13, color: "text-muted", shrink: false }),
-                          ui.text("Breakdown", { size: 12, weight: "semibold", color: "text-base", truncate: true }),
-                          ui.badge({ text: `${buckets.length}`, variant: "subtle" }),
-                        ]),
-                        ui.text(ctxExpanded ? "\u25be" : "\u25b8", {
-                          size: 12,
-                          color: "text-muted",
-                          noWrap: true,
-                          shrink: false,
-                        }),
-                      ],
-                    ),
-                    ctxExpanded
-                      ? ui.col({ w: "full", gap: 6, pt: 6, px: 4, pb: 2 }, [
-                          ui.divider({ key: "ctx-hdr-div" }),
-                          ...deepRows,
-                        ])
-                      : null,
+                    ui.collapsible({
+                      key: "ctx-details-hdr", title: "Context breakdown", icon: "context",
+                      badge: `${buckets.length}`, open: ctxExpanded, ghost: true, size: "small",
+                      help: "Show reserve, compaction threshold, and token categories.",
+                      onToggle: view.Handler((event) => setCtxExpanded(event?.open ?? !ctxExpanded)),
+                    }, ctxExpanded ? [
+                      ui.col({ w: "full", gap: 8, pt: 8, pb: 4 }, [
+                        contextSettings.length ? ui.col({ w: "full", gap: 5 }, contextSettings) : null,
+                        contextSettings.length && buckets.length ? ui.divider({ key: "ctx-div" }) : null,
+                        buckets.length ? ui.col({ w: "full", gap: 5 }, buckets.map((bucket) =>
+                          compactRow(`ctx-b-${bucket.id}`, prettyBucketName(bucket.id), `${exact(bucket.tokens)} (${bucket.count})`),
+                        )) : null,
+                      ]),
+                    ] : []),
                   ],
-                  { px: 8, py: 6, gap: 4 },
+                  { px: 12, py: 8 },
                 )
               : null,
           ])
@@ -3145,12 +3257,205 @@ module.exports = plugin.defineWindow((ctx) => {
               ? emptyCard("ctx-err", "Could not load context", sanitizeError(contextRes.error, "Context usage unavailable"))
               : emptyCard("ctx-empty", "Waiting for turn", "Context window breakdown appears after the first model turn."),
           ]),
+      recentContext?.turns.length ? cardCol("context-changes", [
+        ui.text("Recent context changes", { size: 12, weight: "semibold", color: "text-strong" }),
+        ui.text("Prompt size by turn, or by step when the host can’t group turns.", { ...CAPTION, wrap: true }),
+        ...recentContext.turns.map((turn) => {
+          const sign = turn.delta > 0 ? "+" : turn.delta < 0 ? "−" : ""
+          const change = `${sign}${compact(Math.abs(turn.delta))}`
+          const summary = turn.baseline
+            ? `${compact(turn.prompt)} · ${turn.delta ? `${change} since baseline` : "baseline"}`
+            : `${compact(turn.prompt)} · ${change}`
+          const changeExact = `${sign}${exact(Math.abs(turn.delta))}${turn.baseline ? " since baseline" : ""}`
+          return ui.col({ key: `context-${turn.key}`, w: "full", help: `${exact(turn.prompt)} prompt tokens · ${changeExact}` }, [
+            compactRow(`context-row-${turn.key}`, turn.label, summary),
+          ])
+        }),
+        recentContext.reading?.count > 0 ? ui.text(recentContext.reading.reclaimed != null
+          ? `Last observed compaction: ${exact(recentContext.reading.reclaimed)} fewer prompt tokens`
+          : `Compactions: ${recentContext.reading.count} · reclaimed tokens not measured`, { ...CAPTION, wrap: true }) : null,
+      ]) : null,
+    ])
+  }
+
+  function readDailyStats(period, statsData) {
+    if (!statsData) return []
+    let pending = 0
+    const results = []
+    for (let from = period.today; from >= period.chartFrom; from -= DAY_MS) {
+      const date = new Date(from).toISOString().slice(0, 10)
+      const end = Math.min(from + DAY_MS, statsData.range?.to || from + DAY_MS)
+      if (end <= from) continue
+      if (statsRange.id === "today") {
+        results.push({ date, usage: withTotal(readUsage(statsData)) })
+        continue
+      }
+      if (pending >= 3) {
+        results.push({ date })
+        continue
+      }
+      const resource = Server.Resource(`${STATS_PATH}&from=${from}&to=${end}`, resourceVersion)
+      const data = resource?.status === "ready" ? resource.json?.data : null
+      const error = resource?.status === "error" || Boolean(resource?.error || (resource?.status === "ready" && !data))
+      if (!data && !error) pending += 1
+      results.push({ date, error, usage: data ? withTotal(readUsage(data)) : null })
+    }
+    return results.reverse()
+  }
+
+  async function exportCsv(data, rangeId) {
+    if (!data || csvBusy || !App?.WriteDataFileAsync) return
+    csvBusy = true
+    changed.Fire()
+    try {
+      const timestamp = new Date().toISOString().replace(/[:.]/g, "-")
+      const name = `token-tracker-${rangeId}-${timestamp}-${Math.random().toString(36).slice(2, 8)}.csv`
+      const result = await App.WriteDataFileAsync(name, usageCsv(data, (row) => withTotal(readUsage(row))))
+      if (!result?.ok) throw new Error("The desktop app could not write the export.")
+      lastCsv = name
+      Toast?.Success("Usage CSV saved", name)
+    } catch {
+      Toast?.Error("Could not export usage", "The desktop app could not save the CSV to plugin data.")
+    } finally {
+      csvBusy = false
+      if (!disposed) changed.Fire()
+    }
+  }
+
+  function renderStatsControls(view, data) {
+    const rangeId = statsRange.id
+    return cardCol("stats-controls", [
+      ui.row({ w: "full", wrap: true, justify: "between", align: "center", gap: 6 }, [
+        ui.tabs({
+          value: rangeId,
+          size: "small",
+          help: "Filter totals and providers by UTC calendar days.",
+          items: STATS_RANGES.map(({ id, label }) => ({ id, label })),
+          onChange: view.Handler((event) => {
+            const range = STATS_RANGES.find((item) => item.id === (event?.value ?? event))
+            if (!range) return
+            statsRange = range
+            chartHover = null
+            changed.Fire()
+          }),
+        }),
+        ui.button({
+          text: "Export CSV", size: "small", variant: "outline", loading: csvBusy,
+          disabled: !data || !App?.WriteDataFileAsync,
+          help: "Save usage and reported cost for this range to a local CSV.",
+          onPress: view.Handler(() => exportCsv(data, rangeId)),
+        }),
+      ]),
+      lastCsv && System?.Reveal && App?.PluginDataDir
+        ? ui.button({
+            text: "Show last export", size: "small", variant: "ghost-muted",
+            help: "Reveal the saved CSV in your file manager.",
+            onPress: view.Handler(() => System.Reveal(`${App.PluginDataDir()}${isWindows ? "\\" : "/"}${lastCsv}`)),
+          })
+        : null,
+    ], { px: 8, py: 8, gap: 4 })
+  }
+
+  function renderDailyChart(view, days) {
+    const isCost = statsMetric === "cost"
+    const values = days.map((day) => {
+      const value = isCost ? day.usage.cost : day.usage.total
+      return Number.isFinite(value) ? Math.max(0, value) : 0
+    })
+    const ticks = chartTicks(Math.max(...values), isCost).reverse()
+    const max = ticks[0]
+    const height = 110
+    const inset = 6
+    const baseline = height - inset
+    const plotHeight = baseline - inset
+    const slot = 100 / days.length
+    const shapes = ticks.map((tick) => {
+      const y = baseline - tick / max * plotHeight
+      return { kind: "line", from: [0, y], to: [100, y], color: "border-weak", width: 1 }
+    })
+    for (let i = 0; i < values.length; i += 1) {
+      const barHeight = values[i] / max * plotHeight
+      if (barHeight > 0) shapes.push({
+        kind: "rect",
+        rect: [(i + 0.18) * slot, baseline - barHeight, slot * 0.64, barHeight],
+        fill: i === chartHover ? "text-strong" : "accent",
+      })
+    }
+
+    function setHovered(index) {
+      if (chartHover === index) return
+      chartHover = index
+      changed.Fire()
+    }
+
+    const first = days[0]
+    const middle = days[Math.floor(days.length / 2)]
+    const last = days[days.length - 1]
+    const dates = days.length === 1 ? [first] : days.length === 2 ? [first, last] : [first, middle, last]
+    return ui.row({ w: "full", align: "start", gap: 7 }, [
+      ui.col({ h: height, align: "end", justify: "between", shrink: false }, ticks.map((tick) =>
+        ui.text(chartTickLabel(tick, isCost), { ...CAPTION_TABULAR, noWrap: true }))),
+      ui.col({ grow: 1, minW: 0, gap: 2 }, [
+        ui.canvas({
+          key: "daily-chart-plot", w: "full", h: height, viewBox: [100, height], shapes,
+          onPointerMove: view.Handler((event) => {
+            setHovered(event?.inside && Number.isFinite(event.nx)
+              ? clamp(Math.floor(event.nx * days.length), 0, days.length - 1)
+              : null)
+          }),
+          onHover: view.Handler((event) => { if (!event?.entered) setHovered(null) }),
+        }),
+        ui.row({ w: "full", justify: dates.length === 1 ? "center" : "between" }, dates.map((day) =>
+          ui.text(day.date.slice(5), { ...CAPTION_TABULAR, key: day.date, noWrap: true }))),
+      ]),
+    ])
+  }
+
+  function renderDailyStats(view, days) {
+    const complete = days.length > 0 && days.every((day) => day.usage)
+    const hasError = days.some((day) => day.error)
+    const pending = days.some((day) => !day.usage && !day.error)
+    const selected = days[chartHover ?? -1]
+    const label = statsRange.id === "all" ? "Daily usage · last 30 days (UTC)" : "Daily usage · UTC"
+    function dailyValue({ total, cost }) {
+      return `${exact(total)} tokens${cost > 0 || !getHideZeroCost() ? ` · ${moneyExact(cost)}` : ""}`
+    }
+    return cardCol("daily-usage", [
+      ui.text(label, { size: 12, color: "text-strong", weight: "semibold" }),
+      ui.tabs({
+        value: statsMetric, size: "small",
+        items: [{ id: "tokens", label: "Tokens" }, { id: "cost", label: "Cost" }],
+        help: "Switch between daily token totals and reported USD cost.",
+        onChange: view.Handler((event) => {
+          statsMetric = (event?.value ?? event) === "cost" ? "cost" : "tokens"
+          changed.Fire()
+        }),
+      }),
+      complete ? renderDailyChart(view, days)
+        : ui.text(pending ? "Loading daily totals…" : "Some daily totals are unavailable. Refresh to retry.", CAPTION),
+      complete && selected?.usage
+        ? compactRow("daily-hover", selected.date, dailyValue(selected.usage))
+        : null,
+      (complete || hasError) ? ui.collapsible({
+        key: "daily-details",
+        title: "Daily values",
+        open: dailyDetailsOpen,
+        size: "small",
+        ghost: true,
+        help: "Show the exact token count and cost for each day.",
+        onToggle: view.Handler((event) => {
+          dailyDetailsOpen = event?.open ?? !dailyDetailsOpen
+          changed.Fire()
+        }),
+      }, dailyDetailsOpen ? days.slice().reverse().map((day) => compactRow(`day-${day.date}`, day.date, day.usage
+        ? dailyValue(day.usage)
+        : day.error ? "Unavailable" : "Loading…")) : []) : null,
     ])
   }
 
   // ── Stats tab (reconciled totals + collapsible inactive providers) ────────
-  function renderStatsTab(view, statsRes, statsData, providers, integrations, providerLoaded, isDark) {
-    if (statsRes && statsRes.error) {
+  function renderStatsTab(view, statsRes, statsData, days, providers, integrations, providerLoaded, isDark) {
+    if (!statsData && statsRes?.error) {
       return emptyCard("stats-err", "Could not load stats", sanitizeError(statsRes.error, "Stats unavailable"))
     }
     if (!statsData) {
@@ -3159,7 +3464,7 @@ module.exports = plugin.defineWindow((ctx) => {
     const nameMap = buildProviderNameMap(providers)
     const totals = withTotal(readUsage(statsData))
     if (totals.total === 0 && (statsData.sessions || 0) === 0) {
-      return emptyCard("stats-zero", "No usage recorded yet", "Your usage across local OpenCode sessions will appear after your first model response.")
+      return emptyCard("stats-zero", "No usage in this range", "Choose another range to see more of your OpenCode history.")
     }
     const cacheHit = cacheHitPercent(totals)
     const connectedIds = new Set(filterActualProviders(providers, integrations).map((p) => p.id))
@@ -3205,6 +3510,8 @@ module.exports = plugin.defineWindow((ctx) => {
               w: "full",
               gap: 6,
               cursor: "pointer",
+              focusable: true,
+              help: isOpen ? "Hide this provider’s models." : "Show usage by model for this provider.",
               onPress: view.Handler(() => {
                 toggleProviderExpanded(p.providerID)
               }),
@@ -3266,15 +3573,16 @@ module.exports = plugin.defineWindow((ctx) => {
       )
     }
 
-    const sinceLabel = statsData.range && statsData.range.from ? formatSinceDate(statsData.range.from) : null
+    const sinceLabel = statsRange.id === "all" && statsData.range?.from ? formatSinceDate(statsData.range.from) : null
     const sourceLine = sinceLabel
-      ? `All local OpenCode sessions \u00b7 since ${sinceLabel}`
-      : "All local OpenCode sessions"
-    const sourceTip = "Aggregated from all OpenCode sessions stored on this PC, starting from your earliest recorded message. External chats (e.g. ChatGPT web, Codex CLI, Claude app) are not included."
+      ? `OpenCode sessions \u00b7 since ${sinceLabel}`
+      : "OpenCode sessions \u00b7 selected range"
+    const sourceTip = "Usage recorded by this OpenCode server. External chats are excluded."
 
     return ui.col({ key: "tab-stats", w: "full", gap: 14 }, [
       ui.row({ key: "stats-source-line", w: "full", align: "center", help: sourceTip }, [
-        ui.text(sourceLine, { size: 11, color: "text-faint", truncate: true }),
+        ui.text(statsRes?.error ? "OpenCode sessions · last successful reading" : sourceLine,
+          { size: 11, color: "text-faint", truncate: true }),
       ]),
       heroStatPair(
         "stats-hero",
@@ -3287,6 +3595,7 @@ module.exports = plugin.defineWindow((ctx) => {
         statsData.cost > 0 || !getHideZeroCost() ? money(statsData.cost) : "\u2014",
         `${statsData.activeDays || 0}d active \u00b7 ${statsData.streak || 0}d streak`,
       ),
+      days.length ? renderDailyStats(view, days) : null,
       cacheHit
         ? cardCol("stats-cache-hit", [
             compactRow("stats-cache-hit-rate", "Prompt cache hit rate", cacheHit),
@@ -3312,6 +3621,8 @@ module.exports = plugin.defineWindow((ctx) => {
                   radius: 6,
                   hover: "surface-2",
                   cursor: "pointer",
+                  focusable: true,
+                  help: inactiveProvidersOpen ? "Hide inactive providers." : "Show historical usage from inactive providers.",
                   onPress: view.Handler(() => {
                     setInactiveProvidersOpen(!inactiveProvidersOpen)
                   }),
@@ -3331,7 +3642,7 @@ module.exports = plugin.defineWindow((ctx) => {
                   ]),
                   !inactiveProvidersOpen
                     ? ui.row({ w: "full", justify: "between", align: "center", gap: 8 }, [
-                        ui.text(`${inactiveShare}% of all-time tokens`, CAPTION),
+                        ui.text(`${inactiveShare}% of tokens in range`, CAPTION),
                         ui.row({ gap: 8, align: "center", shrink: false }, [
                           inactiveCost > 0
                             ? ui.text(money(inactiveCost), { size: 10, color: "text-muted", tabular: true, noWrap: true })
@@ -3356,6 +3667,25 @@ module.exports = plugin.defineWindow((ctx) => {
   }
 
   // ── Contributions ─────────────────────────────────────────────────────────
+  const canShowTurnDetails = Boolean(Dialog?.Open && typeof ctx.AddDialog === "function")
+  if (canShowTurnDetails) {
+    ctx.AddDialog({
+      id: "turn-details",
+      title: "Reply usage",
+      size: "normal",
+      render: (view, props) => {
+        const { rows = [], note, anchor } = props.data || {}
+        return ui.frame({ direction: "col", w: "full", px: 16, py: 14, gap: 8, focusReturn: anchor }, [
+          ...detailRows(rows),
+          note ? ui.text(note, { ...CAPTION, wrap: true }) : null,
+          ui.row({ w: "full", justify: "end", pt: 6 }, [
+            ui.button({ text: "Close", help: "Return to the reply.", onPress: view.Handler(() => Dialog.Close()) }),
+          ]),
+        ])
+      },
+    })
+  }
+
   if (typeof ctx.AddDialog === "function" && metaNameEditor && metaSubEditor) {
     ctx.AddDialog({
       id: EDIT_PROVIDER_DIALOG,
@@ -3394,6 +3724,7 @@ module.exports = plugin.defineWindow((ctx) => {
             ui.row({ w: "full", justify: "end", align: "center", gap: 8, pt: 4 }, [
               ui.button({
                 text: "Cancel",
+                help: "Close without changing the provider label.",
                 size: "normal",
                 variant: "ghost-muted",
                 onPress: view.Handler(() => {
@@ -3402,6 +3733,7 @@ module.exports = plugin.defineWindow((ctx) => {
               }),
               ui.button({
                 text: "Save",
+                help: "Apply the label and badge in Token Tracker.",
                 size: "normal",
                 variant: "primary",
                 onPress: view.Handler(() => {
@@ -3452,6 +3784,7 @@ module.exports = plugin.defineWindow((ctx) => {
             ui.row({ w: "full", justify: "end", align: "center", gap: 8, pt: 4 }, [
               ui.button({
                 text: "Cancel",
+                help: "Close without changing the quota source.",
                 size: "normal",
                 variant: "ghost-muted",
                 onPress: view.Handler(() => {
@@ -3461,6 +3794,7 @@ module.exports = plugin.defineWindow((ctx) => {
               }),
               ui.button({
                 text: "Save",
+                help: "Save the endpoint and check its quota data.",
                 size: "normal",
                 variant: "primary",
                 onPress: view.Handler(async () => {
@@ -3505,15 +3839,19 @@ module.exports = plugin.defineWindow((ctx) => {
       }
 
       const sessionID = props && props.sessionId ? props.sessionId : ""
-      if (sessionID) lastKnownSessionID = sessionID
+      lastKnownSessionID = sessionID
       const panelWidth = props && typeof props.width === "number" ? props.width : 390
       const stacked = panelWidth <= 320
+      const showRefreshAge = panelWidth >= 355
       const activeTab = getActiveTab()
       const now = Date.now()
+      if (activeTab === "limits" || activeTab === "stats") {
+        clockChanged.Version()
+        schedulePanelClock(sessionID)
+      }
       const refreshAgeText = formatRefreshAge(external.lastUpdatedAt, now)
-      const expiredCodex = activeTab === "limits"
-        ? external.codex.windows.map((w) => w.resetsAt != null && w.resetsAt <= now).join(",")
-        : ""
+      const serverKey = Servers?.Current() || "local"
+      const period = statsPeriod(statsRange, now)
       const ctxExpanded = getCtxExpanded()
       const isDark = isDarkTheme()
       const curTheme = themeKey()
@@ -3522,19 +3860,58 @@ module.exports = plugin.defineWindow((ctx) => {
       const panelEst = stPanel && stPanel.active ? `${stPanel.textChars}:${stPanel.reasoningChars}` : "0:0"
 
       const sessionRes = sessionID ? Server.Resource(`/api/session/${Server.EncodeUri(sessionID)}`, resourceVersion) : null
-      const contextRes = sessionID ? Server.Resource(`/api/experimental/session/${Server.EncodeUri(sessionID)}/context/usage`, resourceVersion) : null
-      const limitsRes = Server.Resource("/api/experimental/usage/limits", resourceVersion)
+      const contextRes = activeTab === "session" && sessionID
+        ? Server.Resource(`/api/experimental/session/${Server.EncodeUri(sessionID)}/context/usage`, `${resourceVersion}:${contextVersion}`)
+        : null
+      const limitsRes = activeTab === "limits" ? Server.Resource("/api/experimental/usage/limits", limitsVersion) : null
       const providerRes = Server.Resource("/api/provider", resourceVersion)
       const integrationRes = Server.Resource("/api/integration", resourceVersion)
-      const statsRes = Server.Resource("/api/experimental/session/stats?tools=none", resourceVersion)
+      const statsRes = activeTab === "stats"
+        ? Server.Resource(period.path, statsVersion)
+        : activeTab === "limits" ? Server.Resource(STATS_PATH, statsVersion) : null
 
       const usage = usageFor(sessionID, sessionRes)
-      const contextData = contextRes && contextRes.json && contextRes.json.data ? contextRes.json.data : null
-      const limitsData = limitsRes && limitsRes.json ? limitsRes.json.data : null
+      const contextData = contextRes?.json?.data
+      const openCode = activeTab === "limits" ? readOpenCodeLimits(limitsRes, serverKey, now) : null
+      const limitsData = openCode?.data
       const providerLoaded = Boolean(providerRes && providerRes.json && Array.isArray(providerRes.json.data))
       const providers = providerLoaded ? providerRes.json.data : []
       const integrations = integrationRes && integrationRes.json && Array.isArray(integrationRes.json.data) ? integrationRes.json.data : []
       const statsData = statsRes && statsRes.json && statsRes.json.data ? statsRes.json.data : null
+      const selectedStats = statsRes?.status === "ready" && !statsRes.error ? statsData : null
+      let displayedStats = null
+      let days = []
+      if (activeTab === "stats") {
+        const key = `${serverKey}\u0000${period.path}\u0000${period.today}`
+        const previous = statsHistory.get(key)
+        // Keep the last complete chart on screen while the new day buckets load.
+        displayedStats = selectedStats || previous?.data || statsData
+        const daily = readDailyStats(period, displayedStats)
+        const complete = daily.length > 0 && daily.every((day) => day.usage)
+        days = complete ? daily : previous?.days || daily
+        if (selectedStats) setBounded(statsHistory, key, {
+          data: selectedStats,
+          days: complete ? daily : previous?.days,
+        }, 12)
+      }
+      let recentContext = null
+      if (contextRes && sessionID) {
+        const key = `${serverKey}\u0000${sessionID}`
+        recentContext = contextHistory.get(key)
+        const revision = `${resourceVersion}:${contextVersion}:${contextRes?.generation}`
+        if (contextRes.status === "ready" && contextData?.window && recentContext?.revision !== revision) {
+          recentContext = {
+            revision,
+            data: {
+              window: contextData.window,
+              buckets: (contextData.buckets || []).map(({ id, tokens, count }) => ({ id, tokens, count })),
+            },
+            turns: contextTurns(contextData.steps, Timeline?.Turns(sessionID) || []),
+            reading: observeCompaction(recentContext?.reading, contextData),
+          }
+          setBounded(contextHistory, key, recentContext, MAX_CACHED_SESSIONS)
+        }
+      }
 
       const localWindowResources = []
       const localTokenUsage = {}
@@ -3550,7 +3927,7 @@ module.exports = plugin.defineWindow((ctx) => {
           const cacheKey = `${job.providerIds.join(",")}:${from}`
           let entry = cachedWindows.get(cacheKey)
           if (!entry) {
-            const res = Server.Resource(`/api/experimental/session/stats?tools=none&from=${from}`, resourceVersion)
+            const res = Server.Resource(`${STATS_PATH}&from=${from}`, statsVersion)
             entry = { res, providerIds: job.providerIds }
             cachedWindows.set(cacheKey, entry)
             localWindowResources.push(res)
@@ -3560,9 +3937,13 @@ module.exports = plugin.defineWindow((ctx) => {
         }
       }
 
+      const refreshing = isAnyExternalLoading()
+        || [limitsRes, statsRes, contextRes].some((resource) => resource?.status === "loading")
       const version = [
+        serverKey,
         sessionID,
         stacked ? 1 : 0,
+        showRefreshAge ? 1 : 0,
         curTheme,
         activeTab,
         ctxExpanded ? 1 : 0,
@@ -3571,6 +3952,7 @@ module.exports = plugin.defineWindow((ctx) => {
         getHideZeroCost() ? 1 : 0,
         getShowTokenEstimates() ? 1 : 0,
         refreshAgeText || "",
+        refreshing ? 1 : 0,
         getNumberSep(),
         getRefreshMin(),
         getPlanLabelsRaw(),
@@ -3579,7 +3961,10 @@ module.exports = plugin.defineWindow((ctx) => {
         streamTick,
         panelEst,
         external.version,
-        expiredCodex,
+        activeTab === "limits" ? Math.floor(now / 10000) : 0,
+        activeTab === "stats" ? `${statsRange.id}:${period.today}:${statsMetric}:${chartHover}:${dailyDetailsOpen}:${csvBusy}:${lastCsv}` : "",
+        JSON.stringify(days),
+        JSON.stringify(recentContext),
         resourceVersion,
         sessionRes ? sessionRes.generation : 0,
         contextRes ? contextRes.generation : 0,
@@ -3589,6 +3974,7 @@ module.exports = plugin.defineWindow((ctx) => {
         providerRes ? providerRes.generation : 0,
         integrationRes ? integrationRes.generation : 0,
         statsRes ? statsRes.generation : 0,
+        statsRes?.status || "",
         statsRes && statsRes.error ? statsRes.error : "",
         ...localWindowResources.map((res) => `${res ? res.generation : 0}:${res && res.error ? res.error : ""}`),
         Object.entries(localTokenUsage).map(([key, value]) => `${key}=${value.uncached}:${value.total}`).join(","),
@@ -3600,26 +3986,26 @@ module.exports = plugin.defineWindow((ctx) => {
       return view.Memo("token-tracker-panel", version, () => {
         const body = []
         if (activeTab === "limits") {
-          if (limitsRes && limitsRes.error) {
+          if (limitsRes?.error && !openCode.data) {
             body.push(emptyCard("limits-err", "Could not load OpenCode limits", sanitizeError(limitsRes.error, "Limits endpoint unavailable")))
           }
 
           const actual = filterActualProviders(providers, integrations)
           const hasDeepSeek = actual.some((p) => String(p.id).toLowerCase().includes("deepseek"))
 
-          const ocSection = renderOpenCodeSection(limitsData, isDark, stacked, localTokenUsage)
+          const ocSection = renderOpenCodeSection(openCode, isDark, stacked, localTokenUsage, serverKey, now)
           if (ocSection) body.push(ocSection)
 
           const codexSection = renderCodexSection(isDark, stacked, now, localTokenUsage)
           if (codexSection) body.push(codexSection)
 
-          const agySection = renderAgySection(isDark, stacked, localTokenUsage)
+          const agySection = renderAgySection(isDark, stacked, localTokenUsage, now, actual.some((p) => QUOTA_TOKEN_PROVIDERS.agy.includes(p.id)))
           if (agySection) body.push(agySection)
 
-          const dsSection = renderDeepSeekSection(view, isDark, hasDeepSeek, deepseekLocalUsage)
+          const dsSection = renderDeepSeekSection(view, isDark, hasDeepSeek, deepseekLocalUsage, now)
           if (dsSection) body.push(dsSection)
 
-          const customSections = renderCustomSections(isDark, stacked, localTokenUsage)
+          const customSections = renderCustomSections(isDark, stacked, localTokenUsage, now)
           if (customSections.length > 0) body.push(...customSections)
 
           if (body.length === 0) {
@@ -3635,6 +4021,7 @@ module.exports = plugin.defineWindow((ctx) => {
                   ui.row({ gap: 6, wrap: true, pt: 2 }, [
                     ui.button({
                       text: "View session",
+                      help: "Open the session’s token and context breakdown.",
                       size: "small",
                       variant: "outline",
                       onPress: view.Handler(() => {
@@ -3643,6 +4030,7 @@ module.exports = plugin.defineWindow((ctx) => {
                     }),
                     ui.button({
                       text: "Set up a source",
+                      help: "Open Options to connect a quota source or wallet.",
                       size: "small",
                       variant: "ghost-muted",
                       onPress: view.Handler(() => {
@@ -3656,21 +4044,22 @@ module.exports = plugin.defineWindow((ctx) => {
             )
           }
         } else if (activeTab === "session") {
-          body.push(renderSessionTab(view, usage, contextRes, contextData, sessionID, isDark, stacked))
+          body.push(renderSessionTab(view, usage, contextRes, recentContext?.data || contextData, recentContext, sessionID, isDark, stacked))
         } else if (activeTab === "stats") {
-          body.push(renderStatsTab(view, statsRes, statsData, providers, integrations, providerLoaded, isDark))
+          body.push(renderStatsControls(view, selectedStats), renderStatsTab(view, statsRes, displayedStats, days, providers, integrations, providerLoaded, isDark))
         } else {
           body.push(renderOptionsTab(view, isDark))
         }
 
-        const anyLoading = isAnyExternalLoading()
-        const refreshHelp = anyLoading
+        const refreshHelp = refreshing
           ? "Refreshing..."
-          : `Refresh usage and limits (Updated: ${formatAge(external.lastUpdatedAt)})`
+          : external.lastUpdatedAt
+            ? `Refresh limits and usage · last checked ${formatAge(external.lastUpdatedAt).toLowerCase()}`
+            : "Check provider limits and reload usage totals."
 
         return ui.col({ w: "full", h: "full", scrollY: true }, [
           ui.col({ w: "full", px: 14, py: 12, gap: 14 }, [
-            ui.row({ w: "full", justify: "between", align: "center", gap: 6 }, [
+            ui.row({ w: "full", justify: "between", align: "center", gap: 6, wrap: true }, [
               ui.tabs({
                 value: activeTab,
                 variant: "pill",
@@ -3687,18 +4076,26 @@ module.exports = plugin.defineWindow((ctx) => {
                 }),
               }),
               ui.row({ align: "center", gap: 4, shrink: false }, [
-                refreshAgeText ? ui.badge({ text: refreshAgeText, variant: "subtle" }) : null,
-                ui.button({
-                  text: "\u21bb",
-                  size: "small",
-                  variant: "ghost-muted",
-                  label: "Refresh usage and limits",
+                showRefreshAge && refreshAgeText ? ui.box({ help: "Time since the last provider check. See Limits for each source’s freshness." }, [
+                  ui.badge({ text: refreshAgeText, variant: "subtle" }),
+                ]) : null,
+                ui.box({
+                  key: "refresh-usage",
+                  w: 32,
+                  h: 24,
+                  radius: 5,
+                  align: "center",
+                  justify: "center",
+                  hover: "surface-2",
+                  cursor: "pointer",
+                  role: "button",
+                  focusable: true,
+                  label: refreshing ? "Reloading usage and limits" : "Refresh usage and limits",
                   help: refreshHelp,
-                  loading: anyLoading,
                   onPress: view.Handler(() => {
-                    refreshAll(true)
+                    if (!refreshing) refreshAll(true)
                   }),
-                }),
+                }, [ui.icon("refresh", { key: "refresh-icon", size: 14, color: "text-base", spin: refreshing })]),
               ]),
             ]),
             ui.col({ w: "full", gap: activeTab === "limits" ? 16 : 14 }, body.filter(Boolean)),
@@ -3732,11 +4129,10 @@ module.exports = plugin.defineWindow((ctx) => {
       const label = showCost
         ? `${estHead > 0 ? "~" : ""}${compact(headTotal)} \u00b7 ${money(usage.cost)}`
         : `${estHead > 0 ? "~" : ""}${compact(headTotal)} total`
-      const tip = [
-        `Session total: ${estHead > 0 ? "~" : ""}${exact(headTotal)} tokens (incl. cache)`,
-        `Cost: ${money(usage.cost)}`,
-        "Click to open Token Tracker",
-      ].join("\n")
+      const rows = [
+        ["Tokens with cache", `${estHead > 0 ? "~" : ""}${exact(headTotal)}`],
+        ["Reported cost", moneyExact(usage.cost)],
+      ]
       const version = [
         sessionID,
         resource ? resource.generation : 0,
@@ -3748,15 +4144,14 @@ module.exports = plugin.defineWindow((ctx) => {
       ].join(":")
 
       return view.Memo("token-usage-pill", version, () =>
-        ui.pill({
+        detailsTooltip("header-usage-hover", ui.pill({
           key: "token-usage-pill",
           text: label,
           pressed: panelOpen,
-          help: tip,
           onPress: view.Handler(() => {
             Layout.TogglePanel(PANEL_ID)
           }),
-        }),
+        }), "Session usage", rows, panelOpen ? "Press to close Token Tracker." : "Press to open Token Tracker."),
       )
     },
   })
@@ -3831,59 +4226,71 @@ module.exports = plugin.defineWindow((ctx) => {
         getNumberSep(),
       ].join(":")
 
-      const tip = [
-        `Input: ${exact(input)} tokens`,
-        `Output: ${exact(output)}${estOutput > 0 ? ` (+~${exact(estOutput)} live)` : ""} tokens`,
-        reasoning + estReasoning > 0
-          ? `Thinking: ${exact(reasoning)}${estReasoning > 0 ? ` (+~${exact(estReasoning)} live)` : ""} tokens`
-          : null,
-        cacheRead + cacheWrite > 0
-          ? `Cache: ${exact(cacheRead)} read \u00b7 ${exact(cacheWrite)} write`
-          : null,
-        cacheHit ? `${cacheHit} cached\n${CACHE_HIT_HELP}` : null,
-        `Total: ${isEstimated ? "~" : ""}${exact(displayTotal)} tokens`,
-        `Cost: ${money(cost)}${isEstimated ? " (updates when step ends)" : ""}`,
-        steps > 0 ? `Steps: ${steps}` : null,
-      ].filter(Boolean).join("\n")
-
       const displayLabel = `${isEstimated ? "~" : ""}${compact(displayTotal)}`
+      const totalLabel = `${isEstimated ? "~" : ""}${exact(displayTotal)}`
+      const rows = [
+        ["Total tokens", totalLabel],
+        ["Uncached input", exact(input)],
+        ["Output", estOutput ? `~${exact(output + estOutput)}` : exact(output)],
+        ["Thinking", estReasoning ? `~${exact(reasoning + estReasoning)}` : exact(reasoning)],
+        ["Cache read", exact(cacheRead)],
+        ["Cache write", exact(cacheWrite)],
+        ...(cacheHit ? [["Prompt cache hit rate", cacheHit]] : []),
+        ["Reported cost", moneyExact(cost)],
+        ["Steps", exact(steps)],
+      ]
+      const hoverRows = [
+        rows[0],
+        ...(cacheHit ? [["Prompt cached", cacheHit]] : []),
+        ...(cost > 0 || !hideZero ? [["Reported cost", moneyExact(cost)]] : []),
+      ]
+      const anchor = `reply-usage-details-${props.messageId || "active"}`
+      const note = isEstimated
+        ? "Values marked ~ are estimated while the model replies. Cost updates when the step ends."
+        : cacheHit ? CACHE_HIT_HELP : undefined
 
       return view.Memo("turn-total", version, () =>
-        ui.row({ key: "turn-total-row", h: 16, w: "full", align: "center", gap: 4, help: tip }, [
-          ui.text("Tokens", {
-            key: "turn-total-prefix",
-            size: 11,
-            color: "text-weaker",
-            noWrap: true,
-          }),
-          ui.text(displayLabel, {
-            key: "turn-total-value",
-            size: 11,
-            color: isEstimated || streamingActive ? "text-weak" : "text-weaker",
-            tabular: true,
-            noWrap: true,
-            selectable: true,
-          }),
-          cacheHit
-            ? ui.text(`\u00b7 ${cacheHit} cached`, {
-                key: "turn-total-cache-hit",
-                size: 11,
-                color: "text-weaker",
-                tabular: true,
-                noWrap: true,
-              })
-            : null,
-          cost > 0 || !hideZero
-            ? ui.text(`\u00b7 ${money(cost)}`, {
-                key: "turn-total-cost",
-                size: 11,
-                color: "text-weaker",
-                tabular: true,
-                noWrap: true,
-                truncate: true,
-                selectable: true,
-              })
-            : null,
+        ui.row({ key: "turn-total-row", w: "full", align: "center", gap: 6, wrap: true }, [
+          ui.row({ align: "center", gap: 4, help: `${totalLabel} tokens${cacheHit ? ` · ${cacheHit} cached` : ""}` }, [
+            ui.text("Tokens", {
+              key: "turn-total-prefix",
+              size: 11,
+              color: "text-weaker",
+              noWrap: true,
+            }),
+            ui.text(displayLabel, {
+              key: "turn-total-value",
+              size: 11,
+              color: isEstimated || streamingActive ? "text-weak" : "text-weaker",
+              tabular: true,
+              noWrap: true,
+              selectable: true,
+            }),
+            cacheHit
+              ? ui.text(`\u00b7 ${cacheHit} cached`, {
+                  key: "turn-total-cache-hit",
+                  size: 11,
+                  color: "text-weaker",
+                  tabular: true,
+                  noWrap: true,
+                })
+              : null,
+            cost > 0 || !hideZero
+              ? ui.text(`\u00b7 ${money(cost)}`, {
+                  key: "turn-total-cost",
+                  size: 11,
+                  color: "text-weaker",
+                  tabular: true,
+                  noWrap: true,
+                  truncate: true,
+                  selectable: true,
+                })
+              : null,
+          ]),
+          canShowTurnDetails ? detailsTooltip("reply-usage-hover", ui.button({
+            key: anchor, text: "Details", label: "Details: reply usage", size: "small", variant: "ghost-muted",
+            onPress: view.Handler(() => Dialog.Open("turn-details", { rows, note, anchor })),
+          }), "Reply usage", hoverRows, isEstimated ? "~ Live estimate" : "Press for the full breakdown.") : null,
         ]),
       )
     },
