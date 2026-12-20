@@ -54,17 +54,17 @@ Windows Rune Desktop is the primary target. The macOS and Linux code paths are i
 
 ### OpenCode plugin install (recommended)
 
-Requires OpenCode `2.6.4` or newer. Install a tagged release from [GitHub Releases](https://github.com/iamk4t/opencode-token-tracker/releases) with the OpenCode CLI. The example uses `v1.3.0`; substitute the tag you want to install:
+Requires OpenCode `2.6.4` or newer. Install a tagged release from [GitHub Releases](https://github.com/iamk4t/opencode-token-tracker/releases) with the OpenCode CLI:
 
 ```sh
-opencode plugin add "github:iamk4t/opencode-token-tracker#v1.3.0"
+opencode plugin add "github:iamk4t/opencode-token-tracker#v1.4.0"
 ```
 
 Or add this entry to `plugins` in your global `opencode.jsonc`:
 
 ```jsonc
 {
-  "plugins": ["github:iamk4t/opencode-token-tracker#v1.3.0"]
+  "plugins": ["github:iamk4t/opencode-token-tracker#v1.4.0"]
 }
 ```
 
