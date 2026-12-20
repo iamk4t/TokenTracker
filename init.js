@@ -10,7 +10,7 @@ const {
 } = require("./usage-history")
 
 const PANEL_ID = "usage"
-const PLUGIN_VERSION = "1.4.0"
+const PLUGIN_VERSION = "2.0.0"
 const STREAM_THROTTLE_MS = 150
 const MAX_CACHED_SESSIONS = 64
 const ACTIVE_TAB_STORE = "activeTab"

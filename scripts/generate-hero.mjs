@@ -458,7 +458,7 @@ function readVersion() {
   } catch {
     // Fallback
   }
-  return "1.3.0"
+  return "2.0.0"
 }
 
 function readProviderColors() {
