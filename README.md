@@ -57,14 +57,14 @@ Windows Rune Desktop is the primary target. The macOS and Linux code paths are i
 Requires OpenCode `2.6.4` or newer. Install from GitHub with the OpenCode CLI:
 
 ```sh
-opencode plugin add "github:iamk4t/opencode-token-tracker#v1.2.7"
+opencode plugin add "github:iamk4t/opencode-token-tracker#v1.3.0"
 ```
 
 Or add this entry to `plugins` in your global `opencode.jsonc`:
 
 ```jsonc
 {
-  "plugins": ["github:iamk4t/opencode-token-tracker#v1.2.7"]
+  "plugins": ["github:iamk4t/opencode-token-tracker#v1.3.0"]
 }
 ```
 
@@ -72,7 +72,7 @@ Reload the plugin or reopen OpenCode Desktop and approve the requested capabilit
 
 ### Manual install (drag-and-drop folder)
 
-1. Download `token-tracker-v1.2.7.zip` from [GitHub Releases](https://github.com/iamk4t/opencode-token-tracker/releases/latest).
+1. Download `token-tracker-v1.3.0.zip` from [GitHub Releases](https://github.com/iamk4t/opencode-token-tracker/releases/latest).
 2. Extract it. The ZIP contains a `token-tracker/` folder.
 3. Drag that folder into the Rune Desktop Stable plugins folder:
    - **Windows:** `%APPDATA%\rune-opencode.stable\plugins\`
