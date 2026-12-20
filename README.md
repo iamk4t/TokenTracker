@@ -81,6 +81,22 @@ Or add this entry to `plugins` in your global `opencode.jsonc`:
 
 In **Settings → Extensions → Plugins**, enable Token Tracker and approve the requested capabilities.
 
+### Install with an AI agent
+
+Paste this prompt into OpenCode or another coding agent that has terminal access to the computer running Rune Desktop:
+
+```text
+Install Token Tracker for OpenCode Rune Desktop on this computer.
+
+1. Check that OpenCode is version 2.6.4 or newer with `opencode --version`. If it is older or missing, stop and tell me what needs to be updated.
+2. Install the v1.4.0 release with:
+   opencode plugin add "github:iamk4t/opencode-token-tracker#v1.4.0"
+   If that command is unavailable, add "github:iamk4t/opencode-token-tracker#v1.4.0" to the `plugins` array in my global `~/.config/opencode/opencode.jsonc`. Create the file only if needed, preserve all existing settings, and don't duplicate the entry.
+3. Don't change unrelated settings or ask me for API keys. Token Tracker requests the `process` and `secrets` capabilities for local provider quota checks and secure credential storage.
+4. In Rune Desktop, open Settings → Extensions → Plugins, enable Token Tracker, approve its capabilities, and reload it if it was already installed. If you can't access the desktop UI, tell me to do those steps and wait for my confirmation before saying the plugin is active.
+5. Report the installed version, what changed, and any remaining approval or reload step.
+```
+
 ### Manual install (drag-and-drop folder)
 
 1. Download the `token-tracker-<version>.zip` asset for your release from [GitHub Releases](https://github.com/iamk4t/opencode-token-tracker/releases/latest).
