@@ -312,7 +312,7 @@ const MOCK_DATA = {
   ],
   session: {
     total: "1,284,910",
-    totalSub: "86% cached",
+    totalSub: "91% cached",
     cost: "USD 1.42",
     costSub: "reported USD",
     segments: [
@@ -346,6 +346,7 @@ const MOCK_DATA = {
     sourceLine: "All local OpenCode sessions · since Oct 12, 2026",
     total: "51,977,935",
     totalSub: "148 sessions · 3,964 steps",
+    cacheHit: "77%",
     cost: "USD 39.76",
     costSub: "46d active · 12d streak",
     providers: [
@@ -355,11 +356,11 @@ const MOCK_DATA = {
         share: 32,
         cost: "USD 16.40",
         tokens: "16,632,939",
-        meta: "2 models · 1,284 steps",
+        meta: "2 models · 1,284 steps · 82% cached",
         expanded: true,
         models: [
-          { name: "claude-sonnet-4.5", steps: "842 steps", tokens: "10,914,220", cost: "USD 7.90", share: 100 },
-          { name: "claude-opus-4.5",   steps: "442 steps", tokens: "5,718,719",  cost: "USD 8.50", share: 52 },
+          { name: "claude-sonnet-4.5", meta: "842 steps · 90% cached", tokens: "10,914,220", cost: "USD 7.90", share: 100 },
+          { name: "claude-opus-4.5",   meta: "442 steps · 67% cached", tokens: "5,718,719",  cost: "USD 8.50", share: 52 },
         ],
       },
       {
@@ -368,7 +369,7 @@ const MOCK_DATA = {
         share: 25,
         cost: "USD 11.20",
         tokens: "12,994,484",
-        meta: "2 models · 982 steps",
+        meta: "2 models · 982 steps · 81% cached",
       },
       {
         id: "agy",
@@ -376,7 +377,7 @@ const MOCK_DATA = {
         share: 18,
         cost: "USD 6.80",
         tokens: "9,356,028",
-        meta: "2 models · 740 steps",
+        meta: "2 models · 740 steps · 77% cached",
       },
       {
         id: "deepseek",
@@ -384,7 +385,7 @@ const MOCK_DATA = {
         share: 13,
         cost: "USD 2.48",
         tokens: "6,757,132",
-        meta: "2 models · 516 steps",
+        meta: "2 models · 516 steps · 72% cached",
       },
       {
         id: "mistral",
@@ -392,7 +393,7 @@ const MOCK_DATA = {
         share: 8,
         cost: "USD 1.76",
         tokens: "4,158,235",
-        meta: "1 model · 278 steps",
+        meta: "1 model · 278 steps · 65% cached",
       },
     ],
     inactive: { count: 2, share: 4, cost: "USD 1.12", tokens: "2,079,117" },
@@ -684,7 +685,7 @@ function renderStatsBody(theme, icons, palette) {
             <div class="model-top">
               <div>
                 <div class="model-name">${esc(m.name)}</div>
-                <div class="card-caption">${esc(m.steps)}</div>
+                <div class="card-caption">${esc(m.meta)}</div>
               </div>
               <div class="model-nums">
                 <div class="val-strong" style="font-size:10.5px">${esc(m.tokens)}</div>
@@ -730,6 +731,9 @@ function renderStatsBody(theme, icons, palette) {
         <div class="tile-val">${esc(st.cost)}</div>
         <div class="tile-sub">${esc(st.costSub)}</div>
       </div>
+    </div>
+    <div class="card" style="padding:8px 11px">
+      <div class="kv-row"><span class="kv-k">Prompt cache hit rate</span><span class="kv-v">${esc(st.cacheHit)}</span></div>
     </div>
     <div class="section" style="gap:6px">
       <div class="sec-hdr"><div class="sec-hdr-left">${svgIcon(icons, "tokens", 13, theme.textMuted)}<span class="sec-title">Providers</span></div></div>
@@ -1296,6 +1300,7 @@ function buildMessageFooterDocument(themeKey, bgMode) {
     <div style="font-size:12px;color:${theme.textFaint};display:inline-flex;align-items:center;gap:4px">
       <span>Tokens</span>
       <span style="color:${theme.textMuted};font-weight:500">48.2k</span>
+      <span>· 82% cached</span>
       <span>· $0.06</span>
     </div>
   </div>
@@ -1367,6 +1372,7 @@ function buildLogoDocument(scheme, leftThemeKey, rightThemeKey, palette, bgMode)
     <div style="font-size:12px;color:${rightTheme.textFaint};display:inline-flex;align-items:center;gap:4px">
       <span>Tokens</span>
       <span style="color:${rightTheme.textMuted};font-weight:500">48.2k</span>
+      <span>· 82% cached</span>
       <span>· $0.06</span>
     </div>
   </div>

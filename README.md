@@ -27,10 +27,10 @@
 
 ## Features
 
-- **Header pill & message footer** — live session total in the top bar and compact per-reply token counts with breakdown tooltips.
+- **Header pill & message footer** — live session total in the top bar and per-reply token counts and prompt cache hit rates with breakdown tooltips.
 - **Limits** — quota bars (with pace markers & reset timers), wallet balances, and optional local `~tokens left` estimates across OpenCode Go/Console, ChatGPT · Codex, Antigravity, DeepSeek, and custom HTTP quota sources.
-- **Session** — cumulative totals, cost, segmented token breakdown bar, context window meter with compaction marker, and bucket details.
-- **Stats** — local OpenCode history grouped by active providers (expandable per-model rows) and collapsed inactive providers.
+- **Session** — cumulative totals, prompt cache hit rate, cost, token breakdown, and a context window meter with compaction and bucket details.
+- **Stats** — local OpenCode history and prompt cache hit rates overall, by provider, and by model.
 - **Options** — secure key/source management, display toggles (including **Token estimates**), locale-aware separator, auto-refresh (`1m` / `5m` / `Off`), and editable single-line provider labels & badges.
 - **Native look** — uses your OpenCode UI font, active theme colors, and T3 Code provider colors.
 
