@@ -14,20 +14,29 @@
   An OpenCode Rune Desktop plugin (GUI contract <code>1.22</code>) for session tokens, context window usage, provider rate limits, wallet balances, and local OpenCode stats.
 </p>
 
+<p align="center">
+  <a href="#features"><strong>Features</strong></a> &nbsp;·&nbsp;
+  <a href="#installation"><strong>Install</strong></a> &nbsp;·&nbsp;
+  <a href="#compatibility"><strong>Compatibility</strong></a> &nbsp;·&nbsp;
+  <a href="#capabilities--privacy"><strong>Privacy</strong></a> &nbsp;·&nbsp;
+  <a href="#custom-http-quota-json-schema-t3-code-v1"><strong>Custom Schema</strong></a> &nbsp;·&nbsp;
+  <a href="docs/FEATURES.md"><strong>Full Guide →</strong></a>
+</p>
+
+---
+
 ## Features
 
-- **Header pill (`session.header`)** — live session total (and cost when reported); click to toggle the side panel.
-- **Per-message footer (`session.message.footer`)** — compact live token count under each reply with full breakdown tooltip.
-- **Side panel (4 tabs):**
-  - **Limits** — live quota windows and wallet balances across supported sources. Quota cards show remaining uncached tokens (`~remaining / ~estimated max uncached left`) calculated from locally recorded uncached token usage (excluding cache reads) and the provider percentage, with a second subtle `~remaining / ~max total left` line scaled by the current cache ratio when cache reads exist. Applies to Session, 5h, Weekly, Monthly, custom HTTP quota, and OpenCode budget cards; Session/5h cards are shown above Weekly cards. Readings at 5% used or higher calibrate a rolling per-window estimate (median across up to 6 recent windows, scoped by plan and model group), and uncalibrated cards show `Calculating tokens...`. Low-percentage windows reuse the calibrated estimate instead of replacing it with noisy extrapolations, and tooltips show uncached vs total usage (including cache reads) and the unrounded percentage used. DeepSeek wallet cards estimate remaining uncached (and total including cache) tokens from the wallet balance using your priced local DeepSeek usage (`cost > 0` rows only). Provider APIs expose percentages rather than exact token caps, so estimates are local-only (`~`) and exclude ChatGPT web and other devices.
-    - **OpenCode Go & Console budgets** *(built-in, `/api/experimental/usage/limits`)*
-    - **ChatGPT · Codex** *(reads live account limits through the Codex CLI, with local session snapshots as a fallback)*
-    - **Antigravity** *(runs local `agy usage --json` if installed)*
-    - **DeepSeek wallet balance** *(optional API key stored in OS keychain, calls `api.deepseek.com/user/balance`)*
-    - **Custom HTTP quota source** *(optional T3 Code `v1` quota JSON endpoint with origin-bound bearer token)*
-  - **Session** — cumulative session total, cost, segmented token proportion bar, context window meter with compaction marker, and expandable bucket breakdown.
-  - **Stats** — local OpenCode history since your earliest recorded message, grouped by active providers (with expandable per-model rows) and collapsed inactive providers.
-  - **Options** — key/source management (with destructive delete confirmation), display toggles, locale-aware thousands separator, auto-refresh timer (`1m` / `5m` / `Off`), and editable provider display names & plan badges.
+- **Header pill & message footer** — live session total in the top bar and compact per-reply token counts with breakdown tooltips.
+- **Limits** — quota bars (with pace markers & reset timers), wallet balances, and optional local `~tokens left` estimates across OpenCode Go/Console, ChatGPT · Codex, Antigravity, DeepSeek, and custom HTTP quota sources.
+- **Session** — cumulative totals, cost, segmented token breakdown bar, context window meter with compaction marker, and bucket details.
+- **Stats** — local OpenCode history grouped by active providers (expandable per-model rows) and collapsed inactive providers.
+- **Options** — secure key/source management, display toggles (including **Token estimates**), locale-aware separator, auto-refresh (`1m` / `5m` / `Off`), and editable single-line provider labels & badges.
+- **Native look** — uses your OpenCode UI font, active theme colors, and T3 Code provider colors.
+
+<p>
+  <a href="docs/FEATURES.md"><strong>📖 Read the full feature &amp; token estimation guide →</strong></a>
+</p>
 
 ## Compatibility
 
@@ -39,7 +48,7 @@ Windows Rune Desktop is the primary target. The macOS and Linux code paths are i
 | Antigravity | `agy` on the desktop app's `PATH` |
 | ChatGPT · Codex | Windows: `powershell.exe` and the native `codex.exe` on Rune's `PATH` (a script shim alone won't work). macOS/Linux: Python 3.8+ and `codex` on Rune's `PATH`. Live limits require ChatGPT sign-in. |
 
-> **Codex setup:** Install the Codex CLI and sign in once with ChatGPT (`codex login`). Token Tracker reads account rate limits on its normal refresh schedule; it does not start a Codex session or send a prompt. If live limits are unavailable, it labels local session data **Snapshot** and keeps expired percentages in the tooltip. Live streaming counts during a reply are character-based estimates (`~`) until the step ends.
+> **Codex setup:** Install the Codex CLI and sign in once with ChatGPT (`codex login`). Token Tracker reads account rate limits on its normal refresh schedule; it does not start a Codex session or send a prompt. If live limits are unavailable, it labels local session data **Snapshot**.
 
 ## Installation
 
@@ -76,10 +85,10 @@ After dragging, the manifest should be at `...\plugins\token-tracker\plugin.toml
 
 Token Tracker does not send telemetry or upload your prompts or session transcripts. It requests two optional host capabilities:
 
-- **`process`** — runs `agy usage --json` and `codex app-server` if installed. Codex contacts OpenAI to read account rate limits using its own sign-in. Token Tracker does not read Codex credentials. If the live query fails, it reads local Codex session logs for quota metadata. It also uses `curl` to read `https://api.deepseek.com/user/balance` if you save a DeepSeek key, and the custom quota endpoint if you configure one.
-- **`secrets`** — stores the optional DeepSeek API key and custom endpoint (with its optional bearer token) in the host's secure credential store. Rune's app process handles changes so closing the editor window doesn't interrupt a save.
+- **`process`** — runs `agy usage --json` and `codex app-server` if installed (falling back to local Codex session logs if live limits fail), and calls `curl` for DeepSeek balance or your configured custom quota endpoint.
+- **`secrets`** — stores the optional DeepSeek API key and custom endpoint (with its optional bearer token) in the host's secure credential store.
 
-DeepSeek and custom requests refuse redirects. Enter the final URL and keep credentials out of the URL. A custom bearer token requires HTTPS; plain HTTP is allowed only for `localhost`, `127.0.0.1`, or `[::1]` without a token. The URL and token are saved together, and changing the origin without entering a new token clears the previous one. If you had a custom source in an older version, open **Options**, review and save its URL again, and re-enter its token if it used one.
+DeepSeek and custom requests refuse redirects, require HTTPS for bearer tokens (plain HTTP allowed only on `localhost`, `127.0.0.1`, or `[::1]` without a token), and clear the previous token if you change the origin without entering a new one.
 
 ## Custom HTTP Quota JSON Schema (T3 Code `v1`)
 
@@ -89,6 +98,7 @@ DeepSeek and custom requests refuse redirects. Enter the final URL and keep cred
     {
       "id": "my-provider",
       "label": "My Provider",
+      "plan": "API",
       "windows": [
         {
           "id": "5h",
