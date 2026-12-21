@@ -86,24 +86,29 @@ function quotaForecast(window, now) {
 function quotaTokenSample(previous, reset, time, percent, uncached) {
   if (!Number.isFinite(reset) || reset <= time || !Number.isFinite(time)
     || !Number.isFinite(percent) || percent < 0 || percent > 100
-    || !Number.isFinite(uncached) || uncached < 0) return null
-  if (previous?.reset === reset && time <= previous.time) return previous
+    || !Number.isFinite(uncached) || uncached < 0) return previous
+  if (previous && time <= previous.time) return previous
   if (previous?.reset !== reset || percent < previous.percent || uncached < previous.uncached
     || (percent > previous.percent && uncached === previous.uncached)) {
-    return { reset, time, percent, uncached, startPercent: percent, startTokens: uncached, capacity: null }
+    return {
+      ...previous, reset, time, percent, uncached, startPercent: percent, startTokens: uncached,
+    }
   }
   const points = percent - previous.startPercent
   const tokens = uncached - previous.startTokens
   // Don't recalibrate while the meter is unchanged, or infer a conversion from
   // quota movement that has no matching local usage.
-  const capacity = percent === previous.percent ? previous.capacity
-    : points >= 5 ? tokens * 100 / points : null
-  return { ...previous, time, percent, uncached, capacity }
+  const updated = { ...previous, time, percent, uncached }
+  if (percent > previous.percent && points >= 5) {
+    return { ...updated, capacity: tokens * 100 / points, calibratedAt: time }
+  }
+  return updated
 }
 
 function quotaTokensRemaining(sample, percent) {
+  if (!Number.isFinite(percent) || percent < 0 || percent > 100) return null
   if (percent === 100) return 0
-  if (!(sample?.capacity > 0) || percent !== sample.percent) return null
+  if (!Number.isFinite(sample?.capacity) || sample.capacity <= 0) return null
   return sample.capacity * (100 - percent) / 100
 }
 

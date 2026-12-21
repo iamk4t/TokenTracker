@@ -67,23 +67,37 @@ test("CSV keeps host totals, model variants, numbers and a half-open range", () 
   assert.equal(end, "")
 })
 
-test("token estimates use matching quota readings and never subtract live usage from a stale cap", () => {
+test("quota estimates retain the last calibrated capacity when readings lag or temporarily disagree", () => {
   const reset = 1_000
   const first = quotaTokenSample(null, reset, 100, 24, 200_000)
   assert.equal(quotaTokensRemaining(first, 24), null)
   const second = quotaTokenSample(first, reset, 200, 66, 900_000)
   assert.equal(Math.round(quotaTokensRemaining(second, 66)), 566_667)
-  assert.equal(quotaTokensRemaining(second, 67), null)
+  assert.equal(Math.round(quotaTokensRemaining(second, 67)), 550_000)
   const delayedMeter = quotaTokenSample(second, reset, 300, 66, 2_000_000)
   assert.equal(quotaTokensRemaining(delayedMeter, 66), quotaTokensRemaining(second, 66))
   assert.equal(quotaTokenSample(delayedMeter, reset, 250, 70, 5_000_000), delayedMeter)
+  assert.equal(quotaTokenSample(delayedMeter, reset, 350, 67, undefined), delayedMeter)
   const externalUsage = quotaTokenSample(delayedMeter, reset, 400, 80, 2_000_000)
-  assert.equal(quotaTokensRemaining(externalUsage, 80), null)
+  assert.equal(externalUsage.calibratedAt, second.calibratedAt)
+  assert.equal(Math.round(quotaTokensRemaining(externalUsage, 80)), 333_333)
   assert.equal(quotaTokensRemaining(externalUsage, 100), 0)
   const recovered = quotaTokenSample(externalUsage, reset, 500, 90, 2_100_000)
   assert.equal(quotaTokensRemaining(recovered, 90), 100_000)
-  const nextWindow = quotaTokenSample(delayedMeter, 2_000, 1_010, 1, 50)
-  assert.equal(quotaTokensRemaining(nextWindow, 1), null)
+})
+
+test("serialized quota calibration survives a reload and is refined after the next reset", () => {
+  const first = quotaTokenSample(undefined, 1_000, 100, 10, 100_000)
+  const calibrated = quotaTokenSample(first, 1_000, 200, 20, 200_000)
+  const reloaded = JSON.parse(JSON.stringify(calibrated))
+  const nextWindow = quotaTokenSample(reloaded, 2_000, 1_010, 1, 50)
+  assert.equal(quotaTokensRemaining(nextWindow, 1), 990_000)
+  const early = quotaTokenSample(nextWindow, 2_000, 1_100, 3, 10_050)
+  assert.equal(early.calibratedAt, 200)
+  assert.equal(quotaTokensRemaining(early, 3), 970_000)
+  const refined = quotaTokenSample(early, 2_000, 1_200, 11, 150_050)
+  assert.equal(refined.calibratedAt, 1_200)
+  assert.equal(quotaTokensRemaining(refined, 11), 1_335_000)
 })
 
 test("context groups corroborated turn steps and resets the delta at a new baseline", () => {

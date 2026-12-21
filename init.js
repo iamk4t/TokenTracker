@@ -10,7 +10,7 @@ const {
 } = require("./usage-history")
 
 const PANEL_ID = "usage"
-const PLUGIN_VERSION = "2.0.2"
+const PLUGIN_VERSION = "2.0.3"
 const STREAM_THROTTLE_MS = 150
 const MAX_CACHED_SESSIONS = 64
 const ACTIVE_TAB_STORE = "activeTab"
@@ -1392,7 +1392,8 @@ module.exports = plugin.defineWindow((ctx) => {
   const numberSepStore = Store ? Store.Value(NUMBER_SEP_STORE, detectDefaultNumberSep()) : null
   const refreshMinStore = Store ? Store.Value(REFRESH_MIN_STORE, 1) : null
   const planLabelsStore = Store ? Store.Value(PLAN_LABELS_STORE, "{}") : null
-  const quotaTokenSamples = new Map()
+  const quotaTokenStore = Store?.Value("quotaTokenCalibration", {})
+  let quotaTokenFallback = {}
 
   const changed = ctx.CreateSignal()
   const streamChanged = ctx.CreateSignal()
@@ -1538,14 +1539,22 @@ module.exports = plugin.defineWindow((ctx) => {
   }
   function quotaTokenOptionsFor(key, usage, percent, resetsAt, info, limited = false) {
     const reset = parseResetMs(resetsAt)
-    const sample = info.text === "Live" && quotaTokenSample(
-      quotaTokenSamples.get(key), reset, usage?.asOf, percent, usage?.atReading?.uncached,
-    )
-    if (sample) setBounded(quotaTokenSamples, key, sample, 180)
-    if (!getShowTokenEstimates() || info.text !== "Live") return {}
+    if (reset != null && reset <= Date.now()) return {}
+    const readings = quotaTokenStore?.Get() ?? quotaTokenFallback
+    const previous = readings[key]
+    const sample = info.text === "Live"
+      ? quotaTokenSample(previous, reset, usage?.asOf, percent, usage?.atReading?.uncached)
+      : previous
+    if (sample && sample !== previous) {
+      const { [key]: replaced, ...others } = readings
+      const saved = Object.fromEntries([...Object.entries(others), [key, sample]].slice(-64))
+      if (quotaTokenStore) quotaTokenStore.Set(saved)
+      else quotaTokenFallback = saved
+    }
+    if (!getShowTokenEstimates() || (!sample?.capacity && info.text !== "Live")) return {}
     const reported = usage?.current
     const remaining = quotaTokensRemaining(sample, limited ? 100 : percent)
-    let tokenText = "Token estimate unavailable"
+    let tokenText = "Calculating tokens..."
     if (remaining === 0) tokenText = "0 uncached tokens left"
     else if (remaining != null) {
       tokenText = `~${exact(roundQuotaTokens(remaining))} / ~${exact(roundQuotaTokens(sample.capacity))} uncached left`
@@ -1555,8 +1564,9 @@ module.exports = plugin.defineWindow((ctx) => {
       tokenRows: [
         ...(reported ? [["Local uncached used", exact(reported.uncached)], ["Local total with cache", exact(reported.total)]] : []),
         ["Quota used", `${formatPctForTip(percent)}%`],
+        ...(sample?.calibratedAt ? [["Last calibrated", formatAge(sample.calibratedAt)]] : []),
       ],
-      tokenHelp: "Local totals count recorded OpenCode requests in this window. A remaining estimate uses matched local usage and quota changes of at least five percentage points in the same window. Other clients and provider weighting can affect it.",
+      tokenHelp: "The last calibrated limit is saved and applied to the displayed quota percentage. It adjusts when matched local usage explains a quota change of at least five percentage points within a window. Other clients and provider weighting can affect it.",
     }
   }
 
@@ -1822,6 +1832,12 @@ module.exports = plugin.defineWindow((ctx) => {
   })
   customCredentialState?.Changed.Connect(({ busy }) => {
     if (disposed) return
+    if (busy) {
+      const readings = quotaTokenStore?.Get() ?? quotaTokenFallback
+      const saved = Object.fromEntries(Object.entries(readings).filter(([key]) => !key.startsWith("custom:")))
+      if (quotaTokenStore) quotaTokenStore.Set(saved)
+      else quotaTokenFallback = saved
+    }
     external.custom = { status: "idle", configured: false, url: "", accounts: [], error: null, updatedAt: 0 }
     bumpExternal()
     if (!busy) refreshCustomQuota().finally(bumpExternal)
@@ -2472,7 +2488,7 @@ module.exports = plugin.defineWindow((ctx) => {
         limited: w.remainingPct <= 0,
         help: codex.live ? undefined : "Read from the local Codex session history.",
         ...quotaReading(`codex:${codex.plan}:${w.id}`, info, w.usedPct ?? 100 - w.remainingPct, w.resetsAt, now),
-        ...quotaTokenOptionsFor(`${serverKey}:codex:${codex.plan}:${w.id}`, tokenUsage[`codex-${w.id}`], w.usedPct ?? 100 - w.remainingPct, w.resetsAt, info),
+        ...quotaTokenOptionsFor(`${serverKey}:codex:${codex.plan}:${w.id}:${w.windowMinutes ?? w.windowKey}`, tokenUsage[`codex-${w.id}`], w.usedPct ?? 100 - w.remainingPct, w.resetsAt, info),
       })
     })
 
@@ -2582,7 +2598,7 @@ module.exports = plugin.defineWindow((ctx) => {
         const isUsd = String(b.currency || "").toUpperCase() === "USD"
         const left = isUsd ? estimateDeepSeekTokensLeft(b.total, deepseekLocalUsage) : null
         const totalLeft = isUsd ? estimateDeepSeekTotalTokensLeft(b.total, deepseekLocalUsage) : null
-        const tokenText = left != null ? `${left > 0 ? "~" : ""}${exact(left)} uncached tokens left` : "Token estimate unavailable"
+        const tokenText = left != null ? `${left > 0 ? "~" : ""}${exact(left)} uncached tokens left` : "Calculating tokens..."
         const tokenSubText = left != null && totalLeft != null && totalLeft > left
           ? `~${exact(totalLeft)} total at past rates`
           : null
@@ -2686,7 +2702,7 @@ module.exports = plugin.defineWindow((ctx) => {
             stacked,
             limited: w.usedPct >= 100,
             ...quotaReading(`custom:${customCredentialState?.Get().revision}:${acc.id}:${w.id}`, meterInfo, w.usedPct, w.resetsAt, now),
-            ...quotaTokenOptionsFor(`${serverKey}:custom:${customCredentialState?.Get().revision}:${acc.id}:${autoBadge}:${w.id}`, tokenUsage[`cw-${acc.id}-${w.id}`], w.usedPct, w.resetsAt, meterInfo),
+            ...quotaTokenOptionsFor(`custom:${serverKey}:${custom.url}:${acc.id}:${autoBadge}:${w.id}:${w.windowKey}`, tokenUsage[`cw-${acc.id}-${w.id}`], w.usedPct, w.resetsAt, meterInfo),
           })
         }),
       ])
@@ -3872,6 +3888,7 @@ module.exports = plugin.defineWindow((ctx) => {
         statsRes?.status || "",
         statsRes && statsRes.error ? statsRes.error : "",
         JSON.stringify(localTokenUsage),
+        activeTab === "limits" ? JSON.stringify(quotaTokenStore?.Get() ?? quotaTokenFallback) : "",
         deepseekLocalUsage ? `ds=${deepseekLocalUsage.pricedUncachedTokens}:${deepseekLocalUsage.pricedTokens}:${deepseekLocalUsage.pricedCost}` : "",
         usage ? `${usage.input}:${usage.output}:${usage.reasoning}:${usage.cacheRead}:${usage.cacheWrite}:${usage.cost}` : "",
       ].join(":")

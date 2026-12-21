@@ -261,7 +261,7 @@ const MOCK_DATA = {
           pct: 64,
           pace: 68,
           reset: "4d 18h",
-          tokenLine1: "Token estimate unavailable",
+          tokenLine1: "Calculating tokens...",
         },
       ],
     },
@@ -453,7 +453,7 @@ function readVersion() {
   } catch {
     // Fallback
   }
-  return "2.0.2"
+  return "2.0.3"
 }
 
 function readProviderColors() {

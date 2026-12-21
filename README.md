@@ -28,7 +28,7 @@
 ## Features
 
 - **Header pill & message footer** — live session and per-reply usage, compact hover cards, and a keyboard-accessible reply breakdown.
-- **Limits** — provider-reported quota percentages and wallet balances, plus `~tokens left` estimates when the readings support them. Local token counts are in the estimate tooltip.
+- **Limits** — provider-reported quota percentages and wallet balances, plus `~tokens left` estimates that remember their calibration across reloads and quota resets. Local token counts are in the estimate tooltip.
 - **Session** — live context estimate and cumulative usage, with exact reported prompt sizes, prompt cache hit rate, cost, and compaction details.
 - **Stats** — UTC date ranges, daily token and cost charts, provider and model breakdowns, and local CSV export.
 - **Options** — secure key/source management, display toggles (including **Token estimates**), locale-aware separator, auto-refresh (`1m` / `5m` / `Off`), and editable single-line provider labels & badges.
