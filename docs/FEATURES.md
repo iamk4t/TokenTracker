@@ -54,7 +54,7 @@ Each quota bar includes:
 Each configured provider section shows its freshness. **Live** means a recent successful reading, **Snapshot** means Codex history, **Stale** means an older reading or a failed refresh, and **Unavailable** means there is no usable reading. Hover over the badge to see when the last reading succeeded. If a refresh fails, the last successful values stay visible. A passed reset is marked as awaiting an update.
 
 #### How token estimates work
-- **Local tokens used** counts recorded OpenCode requests in the identified quota window, including cache reads. Hover for the count excluding cache reads. These counts refresh as usage is recorded.
+- Hover over the estimate line to see the live local token counts for the window, with and without cache reads.
 - **Estimated uncached tokens left** appears when matched provider readings and local token counts in the same reset window show at least five percentage points of quota use with corresponding local activity. Estimated capacity is `local token change × 100 ÷ change in percentage points`; remaining tokens are that capacity times the provider's remaining fraction. Calibration starts over after a reset or plugin reload. A provider can weight usage differently, and usage elsewhere can affect its percentage, so this is not a provider-reported token limit.
 - **DeepSeek wallet estimate** divides the USD balance by historical cost per token from priced local usage. It assumes the same model and cache mix.
 - **Console budgets** show their reported dollar balance. Percentage-based quotas do not extrapolate a separate cache-inclusive token limit.
@@ -94,7 +94,7 @@ Each configured provider section shows its freshness. **Live** means a recent su
   - **Header pill** — show live session total in top bar.
   - **Message footer** — show token count under replies.
   - **Hide $0.00** — suppress zero cost outside tooltips.
-  - **Token estimates** — show local token counts and `~tokens left` lines on Limits cards.
+  - **Token estimates** — show `~tokens left` lines on Limits cards, with local token counts in the tooltip.
   - **Thousands separator** — switch between `1.000` and `1,000`.
 - **Data & refresh:** choose `1m`, `5m`, or `Off` for scheduled provider checks. When enabled, a burst of recorded usage also triggers a coalesced check on the visible Limits tab. Local usage and context update from session events even with auto-refresh off.
 - **Provider labels:** compact single-line rows to customize display names and plan/API badges for Antigravity, ChatGPT · Codex, DeepSeek, OpenCode Go, and any active custom HTTP accounts.

@@ -1,6 +1,6 @@
 id = "token-tracker"
 name = "Token Tracker"
-version = "2.0.1"
+version = "2.0.2"
 contract = "1.22"
 app = "app.js"
 description = "Track session and reply usage, context changes, provider quotas and balances, and daily token and cost trends with local CSV export."

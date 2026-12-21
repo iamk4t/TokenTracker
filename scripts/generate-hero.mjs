@@ -232,16 +232,14 @@ const MOCK_DATA = {
           pct: 78,
           pace: 45,
           reset: "2h 14m",
-          tokenLine1: "1,356,700 local tokens used",
-          tokenLine2: "~413,000 uncached tokens left",
+          tokenLine1: "~413,000 / ~529,000 uncached left",
         },
         {
           label: "Weekly",
           pct: 42,
           pace: 49,
           reset: "3d 11h",
-          tokenLine1: "34,455,000 local tokens used",
-          tokenLine2: "~2,140,000 uncached tokens left",
+          tokenLine1: "~2,140,000 / ~5,100,000 uncached left",
         },
       ],
     },
@@ -256,16 +254,14 @@ const MOCK_DATA = {
           pct: 82,
           pace: 75,
           reset: "3h 45m",
-          tokenLine1: "936,000 local tokens used",
-          tokenLine2: "~394,000 uncached tokens left",
+          tokenLine1: "~394,000 / ~480,000 uncached left",
         },
         {
           label: "Weekly",
           pct: 64,
           pace: 68,
           reset: "4d 18h",
-          tokenLine1: "11,268,000 local tokens used",
-          tokenLine2: "Token estimate unavailable",
+          tokenLine1: "Token estimate unavailable",
         },
       ],
     },
@@ -281,16 +277,14 @@ const MOCK_DATA = {
           reset: "1h 08m",
           state: "danger",
           forecast: "At this pace: limit in ~34m, before reset",
-          tokenLine1: "39,360,000 local tokens used",
-          tokenLine2: "~118,000 uncached tokens left",
+          tokenLine1: "~118,000 / ~2,960,000 uncached left",
         },
         {
           label: "Weekly",
           pct: 59,
           pace: 78,
           reset: "5d 11h",
-          tokenLine1: "107,047,500 local tokens used",
-          tokenLine2: "~8,290,000 uncached tokens left",
+          tokenLine1: "~8,290,000 / ~14,000,000 uncached left",
         },
       ],
     },
@@ -459,7 +453,7 @@ function readVersion() {
   } catch {
     // Fallback
   }
-  return "2.0.0"
+  return "2.0.2"
 }
 
 function readProviderColors() {
@@ -889,7 +883,7 @@ function renderOptionsBody(theme, icons, palette, version) {
         <div class="divider"></div>
         <div class="opt-row"><div><div class="opt-title">Hide $0.00</div><div class="card-caption">Suppress zero cost outside tooltips</div></div>${switchEl(false)}</div>
         <div class="divider"></div>
-        <div class="opt-row"><div><div class="opt-title">Token estimates</div><div class="card-caption">Show local usage and ~tokens left on Limits cards</div></div>${switchEl(true)}</div>
+        <div class="opt-row"><div><div class="opt-title">Token estimates</div><div class="card-caption">Show ~tokens left on Limits cards</div></div>${switchEl(true)}</div>
         <div class="divider"></div>
         <div class="opt-row">
           <div class="opt-title">Thousands separator</div>

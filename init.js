@@ -10,7 +10,7 @@ const {
 } = require("./usage-history")
 
 const PANEL_ID = "usage"
-const PLUGIN_VERSION = "2.0.1"
+const PLUGIN_VERSION = "2.0.2"
 const STREAM_THROTTLE_MS = 150
 const MAX_CACHED_SESSIONS = 64
 const ACTIVE_TAB_STORE = "activeTab"
@@ -1179,17 +1179,10 @@ function quotaCard(key, label, remainPct, windowKey, resetsAt, options) {
   const resetPassed = resetMs != null && resetMs <= Date.now()
   const resetText = opts.badgeText || (resetPassed ? "Awaiting reset" : resetMs ? `\u21bb ${formatResetShort(resetMs)}` : null)
   const tokenText = opts.tokenText || null
-  const tokenSubText = opts.tokenSubText || null
-  const tokenSummary = tokenText
-    ? tokenSubText
-      ? ui.col({ w: "full", gap: 2 }, [
-          ui.text(tokenText, { size: 10, color: "text-muted", tabular: true, noWrap: true, truncate: true }),
-          ui.text(tokenSubText, { size: 10, color: "text-faint", tabular: true, noWrap: true, truncate: true }),
-        ])
-      : ui.text(tokenText, { size: 10, color: "text-muted", tabular: true, noWrap: true, truncate: true })
-    : null
-  const tokenNode = tokenSummary
-    ? detailsTooltip(`${key}-estimate`, tokenSummary, "Local usage and quota estimate", opts.tokenRows || [], opts.tokenHelp)
+  const tokenNode = tokenText
+    ? detailsTooltip(`${key}-estimate`,
+        ui.text(tokenText, { size: 10, color: "text-muted", tabular: true, noWrap: true, truncate: true }),
+        "Quota token estimate", opts.tokenRows || [], opts.tokenHelp)
     : null
   // Keep the full-width track in the card's layout. A rich tooltip adds an
   // intrinsic-size wrapper, and the pinned fill cannot give that wrapper a width.
@@ -1549,13 +1542,16 @@ module.exports = plugin.defineWindow((ctx) => {
       quotaTokenSamples.get(key), reset, usage?.asOf, percent, usage?.atReading?.uncached,
     )
     if (sample) setBounded(quotaTokenSamples, key, sample, 180)
+    if (!getShowTokenEstimates() || info.text !== "Live") return {}
     const reported = usage?.current
-    if (!getShowTokenEstimates() || (!reported && info.text !== "Live")) return {}
-    const remaining = info.text === "Live" ? quotaTokensRemaining(sample, limited ? 100 : percent) : null
+    const remaining = quotaTokensRemaining(sample, limited ? 100 : percent)
+    let tokenText = "Token estimate unavailable"
+    if (remaining === 0) tokenText = "0 uncached tokens left"
+    else if (remaining != null) {
+      tokenText = `~${exact(roundQuotaTokens(remaining))} / ~${exact(roundQuotaTokens(sample.capacity))} uncached left`
+    }
     return {
-      tokenText: reported ? `${exact(reported.total)} local tokens used` : "Local token count unavailable",
-      tokenSubText: remaining == null ? "Token estimate unavailable"
-        : remaining === 0 ? "0 uncached tokens left" : `~${exact(roundQuotaTokens(remaining))} uncached tokens left`,
+      tokenText,
       tokenRows: [
         ...(reported ? [["Local uncached used", exact(reported.uncached)], ["Local total with cache", exact(reported.total)]] : []),
         ["Quota used", `${formatPctForTip(percent)}%`],
@@ -2842,7 +2838,7 @@ module.exports = plugin.defineWindow((ctx) => {
             ui.divider({ key: "opt-div-2" }),
             switchRow("opt-zero", "Hide $0.00", "Suppress zero cost outside tooltips", hideZero, setHideZeroCost),
             ui.divider({ key: "opt-div-3" }),
-            switchRow("opt-token-est", "Token estimates", "Show local usage and ~tokens left on Limits cards", showTokenEstimates, setShowTokenEstimates),
+            switchRow("opt-token-est", "Token estimates", "Show ~tokens left on Limits cards", showTokenEstimates, setShowTokenEstimates),
             ui.divider({ key: "opt-div-4" }),
             ui.row({ key: "opt-sep", w: "full", justify: "between", align: "center", gap: 8 }, [
               ui.text("Thousands separator", { size: 12, color: "text-base" }),
