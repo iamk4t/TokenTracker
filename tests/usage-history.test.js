@@ -2,7 +2,7 @@ const assert = require("node:assert/strict")
 const { test } = require("node:test")
 const {
   DAY_MS, STATS_RANGES, statsPeriod, chartTicks, chartTickLabel,
-  usageCsv, quotaSamples, quotaForecast, contextTurns, observeCompaction,
+  usageCsv, quotaSamples, quotaForecast, quotaTokenSample, quotaTokensRemaining, contextTurns, observeCompaction,
 } = require("../usage-history")
 
 test("date filters use inclusive UTC midnights across a month and year boundary", () => {
@@ -65,6 +65,25 @@ test("CSV keeps host totals, model variants, numbers and a half-open range", () 
   assert.match(model, /"' =SUM\(A1\)","my,""model""","high",1,20,4,10,1,5,0,0.009$/)
   assert.ok(!csv.includes("not exported"))
   assert.equal(end, "")
+})
+
+test("token estimates use matching quota readings and never subtract live usage from a stale cap", () => {
+  const reset = 1_000
+  const first = quotaTokenSample(null, reset, 100, 24, 200_000)
+  assert.equal(quotaTokensRemaining(first, 24), null)
+  const second = quotaTokenSample(first, reset, 200, 66, 900_000)
+  assert.equal(Math.round(quotaTokensRemaining(second, 66)), 566_667)
+  assert.equal(quotaTokensRemaining(second, 67), null)
+  const delayedMeter = quotaTokenSample(second, reset, 300, 66, 2_000_000)
+  assert.equal(quotaTokensRemaining(delayedMeter, 66), quotaTokensRemaining(second, 66))
+  assert.equal(quotaTokenSample(delayedMeter, reset, 250, 70, 5_000_000), delayedMeter)
+  const externalUsage = quotaTokenSample(delayedMeter, reset, 400, 80, 2_000_000)
+  assert.equal(quotaTokensRemaining(externalUsage, 80), null)
+  assert.equal(quotaTokensRemaining(externalUsage, 100), 0)
+  const recovered = quotaTokenSample(externalUsage, reset, 500, 90, 2_100_000)
+  assert.equal(quotaTokensRemaining(recovered, 90), 100_000)
+  const nextWindow = quotaTokenSample(delayedMeter, 2_000, 1_010, 1, 50)
+  assert.equal(quotaTokensRemaining(nextWindow, 1), null)
 })
 
 test("context groups corroborated turn steps and resets the delta at a new baseline", () => {

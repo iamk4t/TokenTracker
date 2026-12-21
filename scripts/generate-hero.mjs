@@ -232,16 +232,16 @@ const MOCK_DATA = {
           pct: 78,
           pace: 45,
           reset: "2h 14m",
-          tokenLine1: "~412,500 / ~528,800 uncached left",
-          tokenLine2: "~4,810,000 / ~6,166,700 total left",
+          tokenLine1: "1,356,700 local tokens used",
+          tokenLine2: "~413,000 uncached tokens left",
         },
         {
           label: "Weekly",
           pct: 42,
           pace: 49,
           reset: "3d 11h",
-          tokenLine1: "~2,140,000 / ~5,095,200 uncached left",
-          tokenLine2: "~24,950,000 / ~59,404,800 total left",
+          tokenLine1: "34,455,000 local tokens used",
+          tokenLine2: "~2,140,000 uncached tokens left",
         },
       ],
     },
@@ -256,16 +256,16 @@ const MOCK_DATA = {
           pct: 82,
           pace: 75,
           reset: "3h 45m",
-          tokenLine1: "~393,600 / ~480,000 uncached left",
-          tokenLine2: "~4,264,000 / ~5,200,000 total left",
+          tokenLine1: "936,000 local tokens used",
+          tokenLine2: "~394,000 uncached tokens left",
         },
         {
           label: "Weekly",
           pct: 64,
           pace: 68,
           reset: "4d 18h",
-          tokenLine1: "~1,850,000 / ~2,890,600 uncached left",
-          tokenLine2: "~20,032,000 / ~31,300,000 total left",
+          tokenLine1: "11,268,000 local tokens used",
+          tokenLine2: "Token estimate unavailable",
         },
       ],
     },
@@ -281,16 +281,16 @@ const MOCK_DATA = {
           reset: "1h 08m",
           state: "danger",
           forecast: "At this pace: limit in ~34m, before reset",
-          tokenLine1: "~118,200 / ~2,955,000 uncached left",
-          tokenLine2: "~1,640,000 / ~41,000,000 total left",
+          tokenLine1: "39,360,000 local tokens used",
+          tokenLine2: "~118,000 uncached tokens left",
         },
         {
           label: "Weekly",
           pct: 59,
           pace: 78,
           reset: "5d 11h",
-          tokenLine1: "~8,285,900 / ~14,043,900 uncached left",
-          tokenLine2: "~154,044,000 / ~261,091,500 total left",
+          tokenLine1: "107,047,500 local tokens used",
+          tokenLine2: "~8,290,000 uncached tokens left",
         },
       ],
     },
@@ -304,8 +304,8 @@ const MOCK_DATA = {
         total: "4.82",
         topUp: "3.82",
         grant: "1.00",
-        tokenLine1: "~8,540,000 uncached left",
-        tokenLine2: "~612,000,000 total left",
+        tokenLine1: "~8,540,000 uncached tokens left",
+        tokenLine2: "~612,000,000 total at past rates",
       },
     },
     {
@@ -337,34 +337,35 @@ const MOCK_DATA = {
       { label: "Cache write",key: "cacheWrite",pct: 1,  value: "12,850",    colorToken: "textMuted" },
     ],
     context: {
-      pct: 78,
+       pct: 80,
       state: "warn",
-      measured: "390.0k",
-      limit: "500.0k",
+       estimated: "400,000",
+       measured: "390,000",
+       limit: "500,000",
       compactionPct: 85,
       rows: [
         ["Compaction trigger", "425,000"],
         ["Reserved output", "75,000"],
       ],
       buckets: [
-        ["Code mode", "172,400 (42)"],
-        ["Base prompt", "124,780 (1)"],
-        ["Files", "104,200 (19)"],
-        ["Shell output", "61,800 (28)"],
-        ["Thinking", "28,450 (14)"],
-        ["Attachments", "22,310 (8)"],
-        ["Conversation", "18,940 (31)"],
-        ["Skills", "9,640 (3)"],
-        ["Code mode catalog", "7,820 (4)"],
-        ["MCP tools", "4,210 (3)"],
+         ["Code mode", "110,000 (42)"],
+         ["Base prompt", "100,000 (1)"],
+         ["Files", "70,000 (19)"],
+         ["Shell output", "50,000 (28)"],
+         ["Thinking", "20,000 (14)"],
+         ["Attachments", "18,000 (8)"],
+         ["Conversation", "12,000 (31)"],
+         ["Skills", "9,000 (3)"],
+         ["Code mode catalog", "7,000 (4)"],
+         ["MCP tools", "4,000 (3)"],
       ],
       changes: [
-        ["Turn 24", "390.0k · +18.4k"],
-        ["Turn 23", "371.6k · +9.2k"],
-        ["Turn 22", "362.4k · +34.1k"],
-        ["Turn 21", "328.3k · +6.8k"],
-        ["Turn 20", "321.5k · +11.7k"],
-        ["Turn 19", "309.8k · +4.2k"],
+         ["Turn 24", "390,000 · +18,400"],
+         ["Turn 23", "371,600 · +9,200"],
+         ["Turn 22", "362,400 · +34,100"],
+         ["Turn 21", "328,300 · +6,800"],
+         ["Turn 20", "321,500 · +11,700"],
+         ["Turn 19", "309,800 · +4,200"],
       ],
     },
   },
@@ -645,7 +646,7 @@ function renderSessionBody(theme, icons) {
   const deepRows = [
     ...s.context.rows.map(([k, v]) => `<div class="kv-row"><span class="kv-k">${esc(k)}</span><span class="kv-v">${esc(v)}</span></div>`),
     `<div class="divider"></div>`,
-    ...s.context.buckets.map(([k, v]) => `<div class="kv-row"><span class="kv-k">${esc(k)}</span><span class="kv-v">${esc(v)}</span></div>`),
+    ...s.context.buckets.map(([k, v]) => `<div class="kv-row"><span class="kv-k">${esc(k)}</span><span class="kv-v">~${esc(v)}</span></div>`),
   ].join("")
 
   return `
@@ -675,15 +676,16 @@ function renderSessionBody(theme, icons) {
       <div class="card" style="gap:7px">
         <div class="ctx-top">
           <div class="big-line">
-            <span class="big-val" style="color:${ctxFill}">${s.context.pct}%</span>
-            <span class="big-sub">used</span>
+            <span class="big-val" style="color:${ctxFill}">~${s.context.pct}%</span>
+            <span class="big-sub">estimated</span>
           </div>
-          <span class="ctx-ratio">${esc(s.context.measured)} / ${esc(s.context.limit)}</span>
+          <span class="ctx-ratio">~${esc(s.context.estimated)} / ${esc(s.context.limit)}</span>
         </div>
         <div class="bar-track" style="height:14px;border-radius:4px">
           <div class="bar-fill" style="width:${s.context.pct}%;background:${ctxFill}"></div>
           <div class="pace-tick-wrap" style="left:${s.context.compactionPct}%"><span class="pace-gap"></span><span class="pace-tick"></span><span class="pace-gap"></span></div>
         </div>
+        <div class="kv-row"><span class="kv-k">Last measured prompt</span><span class="kv-v">${esc(s.context.measured)}</span></div>
       </div>
       <div class="card" style="padding:8px 10px;gap:6px">
          <div class="sec-hdr" style="padding:1px 2px">
@@ -887,7 +889,7 @@ function renderOptionsBody(theme, icons, palette, version) {
         <div class="divider"></div>
         <div class="opt-row"><div><div class="opt-title">Hide $0.00</div><div class="card-caption">Suppress zero cost outside tooltips</div></div>${switchEl(false)}</div>
         <div class="divider"></div>
-        <div class="opt-row"><div><div class="opt-title">Token estimates</div><div class="card-caption">Show ~tokens left on Limits cards</div></div>${switchEl(true)}</div>
+        <div class="opt-row"><div><div class="opt-title">Token estimates</div><div class="card-caption">Show local usage and ~tokens left on Limits cards</div></div>${switchEl(true)}</div>
         <div class="divider"></div>
         <div class="opt-row">
           <div class="opt-title">Thousands separator</div>

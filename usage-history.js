@@ -83,6 +83,30 @@ function quotaForecast(window, now) {
   return { eta, reset: window.reset }
 }
 
+function quotaTokenSample(previous, reset, time, percent, uncached) {
+  if (!Number.isFinite(reset) || reset <= time || !Number.isFinite(time)
+    || !Number.isFinite(percent) || percent < 0 || percent > 100
+    || !Number.isFinite(uncached) || uncached < 0) return null
+  if (previous?.reset === reset && time <= previous.time) return previous
+  if (previous?.reset !== reset || percent < previous.percent || uncached < previous.uncached
+    || (percent > previous.percent && uncached === previous.uncached)) {
+    return { reset, time, percent, uncached, startPercent: percent, startTokens: uncached, capacity: null }
+  }
+  const points = percent - previous.startPercent
+  const tokens = uncached - previous.startTokens
+  // Don't recalibrate while the meter is unchanged, or infer a conversion from
+  // quota movement that has no matching local usage.
+  const capacity = percent === previous.percent ? previous.capacity
+    : points >= 5 ? tokens * 100 / points : null
+  return { ...previous, time, percent, uncached, capacity }
+}
+
+function quotaTokensRemaining(sample, percent) {
+  if (percent === 100) return 0
+  if (!(sample?.capacity > 0) || percent !== sample.percent) return null
+  return sample.capacity * (100 - percent) / 100
+}
+
 function contextTurns(steps, timeline) {
   const measured = Array.isArray(steps) ? steps.filter((step) =>
     Number.isFinite(step?.prompt) && step.prompt > 0 && Number.isFinite(step.delta)) : []
@@ -148,5 +172,5 @@ function observeCompaction(previous, data) {
 
 module.exports = {
   DAY_MS, STATS_PATH, STATS_RANGES, statsPeriod, chartTicks, chartTickLabel,
-  usageCsv, quotaSamples, quotaForecast, contextTurns, observeCompaction,
+  usageCsv, quotaSamples, quotaForecast, quotaTokenSample, quotaTokensRemaining, contextTurns, observeCompaction,
 }

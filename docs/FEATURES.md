@@ -54,15 +54,10 @@ Each quota bar includes:
 Each configured provider section shows its freshness. **Live** means a recent successful reading, **Snapshot** means Codex history, **Stale** means an older reading or a failed refresh, and **Unavailable** means there is no usable reading. Hover over the badge to see when the last reading succeeded. If a refresh fails, the last successful values stay visible. A passed reset is marked as awaiting an update.
 
 #### How token estimates work
-Because provider APIs report percentages instead of exact token caps, Token Tracker estimates remaining tokens locally (`~`) and lets you turn the lines off anytime via **Options → Display → Token estimates**:
-
-1. **Uncached line** (`~remaining / ~estimated max uncached left`): calculated from your locally recorded uncached token usage (excluding cache reads) and the provider's percentage used.
-2. **Total line** (`~remaining / ~max total left`): shown as a subtle second line scaled by your current cache ratio whenever cache reads exist.
-3. **Rolling calibration**: readings at **5% used or higher** calibrate a rolling median across up to **6 recent windows** (scoped by plan and model group). Uncalibrated cards show `Calculating tokens...`, and low-percentage windows reuse the calibrated estimate instead of noisy early extrapolations.
-4. **DeepSeek wallet estimate**: computes remaining uncached and total tokens from your wallet balance using your priced local DeepSeek usage (`cost > 0` rows only).
-5. **Tooltips**: show uncached vs. total usage (including cache reads) and the provider’s percentage used, shown to up to two decimal places.
-
-> Estimates are local-only (`~`) and exclude external web chats (e.g. ChatGPT web) or usage on other devices.
+- **Local tokens used** counts recorded OpenCode requests in the identified quota window, including cache reads. Hover for the count excluding cache reads. These counts refresh as usage is recorded.
+- **Estimated uncached tokens left** appears when matched provider readings and local token counts in the same reset window show at least five percentage points of quota use with corresponding local activity. Estimated capacity is `local token change × 100 ÷ change in percentage points`; remaining tokens are that capacity times the provider's remaining fraction. Calibration starts over after a reset or plugin reload. A provider can weight usage differently, and usage elsewhere can affect its percentage, so this is not a provider-reported token limit.
+- **DeepSeek wallet estimate** divides the USD balance by historical cost per token from priced local usage. It assumes the same model and cache mix.
+- **Console budgets** show their reported dollar balance. Percentage-based quotas do not extrapolate a separate cache-inclusive token limit.
 
 ### 2. Session
 
@@ -72,7 +67,7 @@ Because provider APIs report percentages instead of exact token caps, Token Trac
 
 - **Hero tiles:** cumulative session total with the prompt cache hit rate, and reported USD cost. The session rate uses summed token counts across the session.
 - **Token breakdown:** segmented bar and legend across **Cache read** (`status-success`), **Input** (`status-info`), **Output** (`accent`), **Thinking** (`status-warning`), and **Cache write** (`text-muted`).
-- **Context window:** usage percentage, measured/limit ratio, compaction trigger marker, and expandable per-bucket breakdown (code mode, files, shell output, thinking, conversation, MCP tools, etc.).
+- **Context window:** OpenCode's current context estimate (`~`) divided by the model window limit, with the exact last measured prompt shown separately. It refreshes as messages, tool results, and compactions arrive; in-flight generation is displayed separately so it is not counted twice. The expandable buckets are estimates, and the meter shows a compaction marker when available.
 - **Recent prompt sizes:** prompt tokens sent to the model and the change from the prior request, newest first. Rows group by turn (one user message and its reply) when the host can reliably group them, otherwise each model request is listed as `Request N`. The first reading for a model or context epoch is labeled `first reading`. A compaction shows saved tokens only when the plugin observed comparable readings on both sides.
 
 ### 3. Stats
@@ -99,9 +94,9 @@ Because provider APIs report percentages instead of exact token caps, Token Trac
   - **Header pill** — show live session total in top bar.
   - **Message footer** — show token count under replies.
   - **Hide $0.00** — suppress zero cost outside tooltips.
-  - **Token estimates** — show `~tokens left` lines on Limits cards (silently keeps calibrating in the background when off).
+  - **Token estimates** — show local token counts and `~tokens left` lines on Limits cards.
   - **Thousands separator** — switch between `1.000` and `1,000`.
-- **Data & refresh:** auto-refresh interval (`1m` / `5m` / `Off`) for provider checks and usage totals while the panel is open.
+- **Data & refresh:** choose `1m`, `5m`, or `Off` for scheduled provider checks. When enabled, a burst of recorded usage also triggers a coalesced check on the visible Limits tab. Local usage and context update from session events even with auto-refresh off.
 - **Provider labels:** compact single-line rows to customize display names and plan/API badges for Antigravity, ChatGPT · Codex, DeepSeek, OpenCode Go, and any active custom HTTP accounts.
 - **About:** installed version and privacy note.
 
