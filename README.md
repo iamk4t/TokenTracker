@@ -140,7 +140,9 @@ DeepSeek and custom requests refuse redirects, require HTTPS for bearer tokens (
 }
 ```
 
-**Development:** This project was developed using AI coding agents in OpenCode. I directed its development, defined features and maintained the project.
+## Development
+
+This project was developed using AI coding agents in OpenCode. I directed its development, defined features and maintained the project.
 
 ## License
 
