@@ -1386,8 +1386,7 @@ function buildMessageFooterDocument(themeKey, bgMode) {
       <span style="color:${theme.textMuted};font-weight:500">48.2k</span>
       <span>· 82% cached</span>
       <span>· $0.06</span>
-      <span>·</span>
-      <span class="btn ghost">Details</span>
+      <span>· Details</span>
     </div>
   </div>
 </body>
@@ -1460,8 +1459,7 @@ function buildLogoDocument(scheme, leftThemeKey, rightThemeKey, palette, bgMode)
       <span style="color:${rightTheme.textMuted};font-weight:500">48.2k</span>
       <span>· 82% cached</span>
       <span>· $0.06</span>
-      <span>·</span>
-      <span class="btn ghost">Details</span>
+      <span>· Details</span>
     </div>
   </div>
 </body>
