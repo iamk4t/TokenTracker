@@ -140,6 +140,8 @@ DeepSeek and custom requests refuse redirects, require HTTPS for bearer tokens (
 }
 ```
 
+**Development:** This project was developed using AI coding agents in OpenCode. I directed its development, defined features and maintained the project.
+
 ## License
 
 The plugin and its generic icons are licensed under the [MIT License](LICENSE). Provider names identify integrations and do not imply endorsement.
