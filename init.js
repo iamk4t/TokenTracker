@@ -6,11 +6,11 @@ const {
 } = require("./quota-config")
 const {
   DAY_MS, STATS_PATH, STATS_RANGES, statsPeriod, chartTicks, chartTickLabel,
-  usageCsv, quotaSamples, quotaForecast, quotaTokenSample, quotaTokensRemaining, contextTurns, observeCompaction,
+  usageCsv, quotaSamples, quotaForecast, quotaTokenSample, quotaTokensRemaining, quotaTotalTokensEstimate, contextTurns, observeCompaction,
 } = require("./usage-history")
 
 const PANEL_ID = "usage"
-const PLUGIN_VERSION = "2.0.3"
+const PLUGIN_VERSION = "2.0.4"
 const STREAM_THROTTLE_MS = 150
 const MAX_CACHED_SESSIONS = 64
 const ACTIVE_TAB_STORE = "activeTab"
@@ -1179,10 +1179,17 @@ function quotaCard(key, label, remainPct, windowKey, resetsAt, options) {
   const resetPassed = resetMs != null && resetMs <= Date.now()
   const resetText = opts.badgeText || (resetPassed ? "Awaiting reset" : resetMs ? `\u21bb ${formatResetShort(resetMs)}` : null)
   const tokenText = opts.tokenText || null
-  const tokenNode = tokenText
-    ? detailsTooltip(`${key}-estimate`,
-        ui.text(tokenText, { size: 10, color: "text-muted", tabular: true, noWrap: true, truncate: true }),
-        "Quota token estimate", opts.tokenRows || [], opts.tokenHelp)
+  const tokenSubText = opts.tokenSubText || null
+  const tokenSummary = tokenText
+    ? tokenSubText
+      ? ui.col({ w: "full", gap: 2 }, [
+          ui.text(tokenText, { size: 10, color: "text-muted", tabular: true, noWrap: true, truncate: true }),
+          ui.text(tokenSubText, { size: 10, color: "text-faint", tabular: true, noWrap: true, truncate: true }),
+        ])
+      : ui.text(tokenText, { size: 10, color: "text-muted", tabular: true, noWrap: true, truncate: true })
+    : null
+  const tokenNode = tokenSummary
+    ? detailsTooltip(`${key}-estimate`, tokenSummary, "Quota token estimate", opts.tokenRows || [], opts.tokenHelp)
     : null
   // Keep the full-width track in the card's layout. A rich tooltip adds an
   // intrinsic-size wrapper, and the pinned fill cannot give that wrapper a width.
@@ -1553,20 +1560,33 @@ module.exports = plugin.defineWindow((ctx) => {
     }
     if (!getShowTokenEstimates() || (!sample?.capacity && info.text !== "Live")) return {}
     const reported = usage?.current
-    const remaining = quotaTokensRemaining(sample, limited ? 100 : percent)
+    const effectivePct = limited ? 100 : percent
+    const remaining = quotaTokensRemaining(sample, effectivePct)
+    const totalEstimate = reported
+      ? quotaTotalTokensEstimate(sample, effectivePct, reported.uncached, reported.total)
+      : null
     let tokenText = "Calculating tokens..."
     if (remaining === 0) tokenText = "0 uncached tokens left"
     else if (remaining != null) {
       tokenText = `~${exact(roundQuotaTokens(remaining))} / ~${exact(roundQuotaTokens(sample.capacity))} uncached left`
     }
+    let tokenSubText = null
+    if (totalEstimate) {
+      const totalCapacity = roundQuotaTokens(totalEstimate.capacity)
+      const totalLeft = roundQuotaTokens(totalEstimate.remaining)
+      tokenSubText = totalEstimate.remaining === 0
+        ? `0 / ~${exact(totalCapacity)} total left`
+        : `~${exact(totalLeft)} / ~${exact(totalCapacity)} total left`
+    }
     return {
       tokenText,
+      tokenSubText,
       tokenRows: [
         ...(reported ? [["Local uncached used", exact(reported.uncached)], ["Local total with cache", exact(reported.total)]] : []),
         ["Quota used", `${formatPctForTip(percent)}%`],
         ...(sample?.calibratedAt ? [["Last calibrated", formatAge(sample.calibratedAt)]] : []),
       ],
-      tokenHelp: "The last calibrated limit is saved and applied to the displayed quota percentage. It adjusts when matched local usage explains a quota change of at least five percentage points within a window. Other clients and provider weighting can affect it.",
+      tokenHelp: "The last calibrated limit is saved and applied to the displayed quota percentage. It adjusts when matched local usage explains a quota change of at least five percentage points within a window. The total line scales it by your current cache ratio. Other clients and provider weighting can affect it.",
     }
   }
 

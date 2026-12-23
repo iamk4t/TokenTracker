@@ -56,8 +56,9 @@ Each configured provider section shows its freshness. **Live** means a recent su
 #### How token estimates work
 - Hover over the estimate line to see the live local token counts for the window, with and without cache reads.
 - **Estimated uncached tokens left** shows **Calculating tokens...** until matched provider readings and local token counts in the same reset window show at least five percentage points of quota use. Estimated capacity is `local token change × 100 ÷ change in percentage points`; remaining tokens are that capacity times the provider's remaining fraction. The plugin saves the last calibrated capacity locally across reloads and resets, applies it to the latest reported percentage, and updates it when a new set of readings supports recalibration. A provider can weight usage differently, and usage elsewhere can affect its percentage, so this is not a provider-reported token limit.
+- **Estimated total tokens left** is shown as a second line on every quota card whenever cache reads exist, scaled by your current cache ratio.
 - **DeepSeek wallet estimate** divides the USD balance by historical cost per token from priced local usage. It assumes the same model and cache mix.
-- **Console budgets** show their reported dollar balance. Percentage-based quotas do not extrapolate a separate cache-inclusive token limit.
+- **Console budgets** show their reported dollar balance.
 
 ### 2. Session
 

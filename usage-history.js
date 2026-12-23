@@ -112,6 +112,16 @@ function quotaTokensRemaining(sample, percent) {
   return sample.capacity * (100 - percent) / 100
 }
 
+function quotaTotalTokensEstimate(sample, percent, uncachedUsed, totalUsed) {
+  if (!Number.isFinite(percent) || percent < 0 || percent > 100) return null
+  if (!Number.isFinite(sample?.capacity) || sample.capacity <= 0) return null
+  if (!Number.isFinite(uncachedUsed) || uncachedUsed <= 0) return null
+  if (!Number.isFinite(totalUsed) || totalUsed <= uncachedUsed) return null
+  const capacity = sample.capacity * (totalUsed / uncachedUsed)
+  if (!Number.isFinite(capacity) || capacity <= 0) return null
+  return { capacity, remaining: capacity * (100 - percent) / 100 }
+}
+
 function contextTurns(steps, timeline) {
   const measured = Array.isArray(steps) ? steps.filter((step) =>
     Number.isFinite(step?.prompt) && step.prompt > 0 && Number.isFinite(step.delta)) : []
@@ -177,5 +187,5 @@ function observeCompaction(previous, data) {
 
 module.exports = {
   DAY_MS, STATS_PATH, STATS_RANGES, statsPeriod, chartTicks, chartTickLabel,
-  usageCsv, quotaSamples, quotaForecast, quotaTokenSample, quotaTokensRemaining, contextTurns, observeCompaction,
+  usageCsv, quotaSamples, quotaForecast, quotaTokenSample, quotaTokensRemaining, quotaTotalTokensEstimate, contextTurns, observeCompaction,
 }

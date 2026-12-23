@@ -1,6 +1,6 @@
 {
   "name": "opencode-token-tracker",
-  "version": "2.0.3",
+  "version": "2.0.4",
   "description": "OpenCode Rune Desktop plugin for session usage, context changes, provider limits and balances, daily usage charts, and local CSV export.",
   "license": "MIT",
   "exports": {

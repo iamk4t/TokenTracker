@@ -233,6 +233,7 @@ const MOCK_DATA = {
           pace: 45,
           reset: "2h 14m",
           tokenLine1: "~413,000 / ~529,000 uncached left",
+          tokenLine2: "~2,760,000 / ~3,380,000 total left",
         },
         {
           label: "Weekly",
@@ -240,6 +241,7 @@ const MOCK_DATA = {
           pace: 49,
           reset: "3d 11h",
           tokenLine1: "~2,140,000 / ~5,100,000 uncached left",
+          tokenLine2: "~16,200,000 / ~26,700,000 total left",
         },
       ],
     },
@@ -255,6 +257,7 @@ const MOCK_DATA = {
           pace: 75,
           reset: "3h 45m",
           tokenLine1: "~394,000 / ~480,000 uncached left",
+          tokenLine2: "~1,420,000 / ~1,730,000 total left",
         },
         {
           label: "Weekly",
@@ -278,6 +281,7 @@ const MOCK_DATA = {
           state: "danger",
           forecast: "At this pace: limit in ~34m, before reset",
           tokenLine1: "~118,000 / ~2,960,000 uncached left",
+          tokenLine2: "~710,000 / ~17,800,000 total left",
         },
         {
           label: "Weekly",
@@ -285,6 +289,7 @@ const MOCK_DATA = {
           pace: 78,
           reset: "5d 11h",
           tokenLine1: "~8,290,000 / ~14,000,000 uncached left",
+          tokenLine2: "~49,700,000 / ~84,000,000 total left",
         },
       ],
     },
@@ -453,7 +458,7 @@ function readVersion() {
   } catch {
     // Fallback
   }
-  return "2.0.3"
+  return "2.0.4"
 }
 
 function readProviderColors() {

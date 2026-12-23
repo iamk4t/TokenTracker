@@ -2,7 +2,7 @@ const assert = require("node:assert/strict")
 const { test } = require("node:test")
 const {
   DAY_MS, STATS_RANGES, statsPeriod, chartTicks, chartTickLabel,
-  usageCsv, quotaSamples, quotaForecast, quotaTokenSample, quotaTokensRemaining, contextTurns, observeCompaction,
+  usageCsv, quotaSamples, quotaForecast, quotaTokenSample, quotaTokensRemaining, quotaTotalTokensEstimate, contextTurns, observeCompaction,
 } = require("../usage-history")
 
 test("date filters use inclusive UTC midnights across a month and year boundary", () => {
@@ -84,6 +84,18 @@ test("quota estimates retain the last calibrated capacity when readings lag or t
   assert.equal(quotaTokensRemaining(externalUsage, 100), 0)
   const recovered = quotaTokenSample(externalUsage, reset, 500, 90, 2_100_000)
   assert.equal(quotaTokensRemaining(recovered, 90), 100_000)
+})
+
+test("quota total estimates scale uncached capacity by the current cache ratio", () => {
+  const sample = { capacity: 1_000_000 }
+  assert.deepEqual(quotaTotalTokensEstimate(sample, 60, 200_000, 800_000), {
+    capacity: 4_000_000,
+    remaining: 1_600_000,
+  })
+  assert.equal(quotaTotalTokensEstimate(sample, 60, 200_000, 200_000), null)
+  assert.equal(quotaTotalTokensEstimate(sample, 60, 0, 800_000), null)
+  assert.equal(quotaTotalTokensEstimate({ capacity: 0 }, 60, 200_000, 800_000), null)
+  assert.equal(quotaTotalTokensEstimate(sample, 100, 200_000, 800_000).remaining, 0)
 })
 
 test("serialized quota calibration survives a reload and is refined after the next reset", () => {
