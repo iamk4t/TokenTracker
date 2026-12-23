@@ -68,14 +68,14 @@ Windows Rune Desktop is the primary target. The macOS and Linux code paths are i
 Requires OpenCode `2.6.4` or newer. Install a tagged release from [GitHub Releases](https://github.com/iamk4t/opencode-token-tracker/releases) with the OpenCode CLI:
 
 ```sh
-opencode plugin add "github:iamk4t/opencode-token-tracker#v2.0.4"
+opencode plugin add "github:iamk4t/opencode-token-tracker#v2.0.5"
 ```
 
 Or add this entry to `plugins` in your global `opencode.jsonc`:
 
 ```jsonc
 {
-  "plugins": ["github:iamk4t/opencode-token-tracker#v2.0.4"]
+  "plugins": ["github:iamk4t/opencode-token-tracker#v2.0.5"]
 }
 ```
 
@@ -89,9 +89,9 @@ Paste this prompt into OpenCode or another coding agent that has terminal access
 Install Token Tracker for OpenCode Rune Desktop on this computer.
 
 1. Check that OpenCode is version 2.6.4 or newer with `opencode --version`. If it is older or missing, stop and tell me what needs to be updated.
-2. Install the v2.0.4 release with:
-   opencode plugin add "github:iamk4t/opencode-token-tracker#v2.0.4"
-   If that command is unavailable, add "github:iamk4t/opencode-token-tracker#v2.0.4" to the `plugins` array in my global `~/.config/opencode/opencode.jsonc`. Create the file only if needed, preserve all existing settings, and don't duplicate the entry.
+2. Install the v2.0.5 release with:
+   opencode plugin add "github:iamk4t/opencode-token-tracker#v2.0.5"
+   If that command is unavailable, add "github:iamk4t/opencode-token-tracker#v2.0.5" to the `plugins` array in my global `~/.config/opencode/opencode.jsonc`. Create the file only if needed, preserve all existing settings, and don't duplicate the entry.
 3. Don't change unrelated settings or ask me for API keys. Token Tracker requests the `process` and `secrets` capabilities for local provider quota checks and secure credential storage.
 4. In Rune Desktop, open Settings → Extensions → Plugins, enable Token Tracker, approve its capabilities, and reload it if it was already installed. If you can't access the desktop UI, tell me to do those steps and wait for my confirmation before saying the plugin is active.
 5. Report the installed version, what changed, and any remaining approval or reload step.

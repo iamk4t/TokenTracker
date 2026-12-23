@@ -458,7 +458,7 @@ function readVersion() {
   } catch {
     // Fallback
   }
-  return "2.0.4"
+  return "2.0.5"
 }
 
 function readProviderColors() {
@@ -1386,7 +1386,8 @@ function buildMessageFooterDocument(themeKey, bgMode) {
       <span style="color:${theme.textMuted};font-weight:500">48.2k</span>
       <span>· 82% cached</span>
       <span>· $0.06</span>
-      <span class="btn ghost" style="margin-left:4px">Details</span>
+      <span>·</span>
+      <span class="btn ghost">Details</span>
     </div>
   </div>
 </body>
@@ -1459,7 +1460,8 @@ function buildLogoDocument(scheme, leftThemeKey, rightThemeKey, palette, bgMode)
       <span style="color:${rightTheme.textMuted};font-weight:500">48.2k</span>
       <span>· 82% cached</span>
       <span>· $0.06</span>
-      <span class="btn ghost" style="margin-left:4px">Details</span>
+      <span>·</span>
+      <span class="btn ghost">Details</span>
     </div>
   </div>
 </body>

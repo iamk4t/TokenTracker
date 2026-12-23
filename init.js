@@ -10,7 +10,8 @@ const {
 } = require("./usage-history")
 
 const PANEL_ID = "usage"
-const PLUGIN_VERSION = "2.0.4"
+const TURN_DETAILS_DIALOG = "turn-details"
+const PLUGIN_VERSION = "2.0.5"
 const STREAM_THROTTLE_MS = 150
 const MAX_CACHED_SESSIONS = 64
 const ACTIVE_TAB_STORE = "activeTab"
@@ -643,6 +644,102 @@ function cacheHitPercent({ input, cacheRead, cacheWrite }) {
   if (rounded === 0 && cacheRead > 0) return "<1%"
   if (rounded === 100 && cacheRead < promptTokens) return ">99%"
   return `${rounded}%`
+}
+
+function turnUsageBase(props) {
+  return {
+    completed: Boolean(props.completed),
+    sessionId: props.sessionId || "",
+    messageId: props.messageId || "",
+    input: props.inputTokens || 0,
+    output: props.outputTokens || 0,
+    reasoning: props.reasoningTokens || 0,
+    cacheRead: props.cacheReadTokens || 0,
+    cacheWrite: props.cacheWriteTokens || 0,
+    cost: props.cost || 0,
+    steps: props.steps || 0,
+  }
+}
+
+// The footer and its open Details dialog share this snapshot so live estimates
+// and completed step totals stay in sync while the dialog is open.
+function turnUsageDetails(base, stream, hideZero) {
+  let input = base.input || 0
+  let output = base.output || 0
+  let reasoning = base.reasoning || 0
+  let cacheRead = base.cacheRead || 0
+  let cacheWrite = base.cacheWrite || 0
+  let cost = base.cost || 0
+  let baseTotal = input + output + reasoning + cacheRead + cacheWrite
+  let estOutput = 0
+  let estReasoning = 0
+  let isEstimated = false
+
+  if (!base.completed && base.sessionId && stream) {
+    const msgId = base.messageId || ""
+    const endedMatches = Boolean(msgId && stream.lastEnded && stream.lastEnded.messageId && stream.lastEnded.messageId === msgId)
+    if (baseTotal === 0 && endedMatches && stream.lastEnded.total > 0) {
+      input = stream.lastEnded.input
+      output = stream.lastEnded.output
+      reasoning = stream.lastEnded.reasoning
+      cacheRead = stream.lastEnded.cacheRead
+      cacheWrite = stream.lastEnded.cacheWrite
+      cost = stream.lastEnded.cost
+      baseTotal = stream.lastEnded.total
+    }
+    const activeMatches = !stream.messageId || !msgId || stream.messageId === msgId
+    if (stream.active && activeMatches && (stream.textChars > 0 || stream.reasoningChars > 0)) {
+      estOutput = Math.ceil(stream.textChars / 4)
+      estReasoning = Math.ceil(stream.reasoningChars / 4)
+      isEstimated = estOutput > 0 || estReasoning > 0
+    }
+  }
+
+  const displayTotal = baseTotal + estOutput + estReasoning
+  const streamingActive = Boolean(!base.completed && stream && stream.active && stream.messageId && stream.messageId === base.messageId)
+  if (displayTotal === 0 && cost === 0 && !streamingActive) return null
+
+  const cacheHit = cacheHitPercent({ input, cacheRead, cacheWrite })
+  const displayLabel = `${isEstimated ? "~" : ""}${compact(displayTotal)}`
+  const totalLabel = `${isEstimated ? "~" : ""}${exact(displayTotal)}`
+  const rows = [
+    ["Total tokens", totalLabel],
+    ["Uncached input", exact(input)],
+    ["Output", estOutput ? `~${exact(output + estOutput)}` : exact(output)],
+    ["Thinking", estReasoning ? `~${exact(reasoning + estReasoning)}` : exact(reasoning)],
+    ["Cache read", exact(cacheRead)],
+    ["Cache write", exact(cacheWrite)],
+    ...(cacheHit ? [["Prompt cache hit rate", cacheHit]] : []),
+    ["Reported cost", moneyExact(cost)],
+    ["Steps", exact(base.steps)],
+  ]
+  const hoverRows = [
+    rows[0],
+    ...(cacheHit ? [["Prompt cached", cacheHit]] : []),
+    ...(cost > 0 || !hideZero ? [["Reported cost", moneyExact(cost)]] : []),
+  ]
+  const note = isEstimated
+    ? "Values marked ~ are estimated while the model replies. Cost updates when the step ends."
+    : cacheHit ? CACHE_HIT_HELP : undefined
+
+  return {
+    cost,
+    displayTotal,
+    estOutput,
+    estReasoning,
+    streamingActive,
+    isEstimated,
+    cacheHit,
+    displayLabel,
+    totalLabel,
+    rows,
+    hoverRows,
+    note,
+  }
+}
+
+function turnDetailsKey(sessionId, messageId) {
+  return `${sessionId || ""}\u0000${messageId || "active"}`
 }
 
 function eventPayload(event) {
@@ -1405,6 +1502,9 @@ module.exports = plugin.defineWindow((ctx) => {
   const changed = ctx.CreateSignal()
   const streamChanged = ctx.CreateSignal()
   const clockChanged = ctx.CreateSignal()
+  const turnDetailsChanged = ctx.CreateSignal()
+  let openTurnDetails = null
+  let turnDetailsRefreshPending = false
   const liveUsage = new Map()
   const liveStream = new Map()
   const expandedProviders = new Set()
@@ -1453,6 +1553,22 @@ module.exports = plugin.defineWindow((ctx) => {
       const oldest = map.keys().next().value
       map.delete(oldest)
     }
+  }
+
+  function isTurnDetailsDialogOpen() {
+    if (!openTurnDetails) return false
+    return !Dialog || typeof Dialog.IsOpen !== "function" || Dialog.IsOpen(TURN_DETAILS_DIALOG)
+  }
+
+  function scheduleTurnDetailsRefresh() {
+    if (turnDetailsRefreshPending || disposed) return
+    turnDetailsRefreshPending = true
+    const refresh = () => {
+      turnDetailsRefreshPending = false
+      if (!disposed && isTurnDetailsDialogOpen()) turnDetailsChanged.Fire()
+    }
+    if (typeof task !== "undefined" && task && typeof task.defer === "function") task.defer(refresh)
+    else Promise.resolve().then(refresh)
   }
 
   function credentialIsCurrent(state, revision) {
@@ -3594,16 +3710,33 @@ module.exports = plugin.defineWindow((ctx) => {
   const canShowTurnDetails = Boolean(Dialog?.Open && typeof ctx.AddDialog === "function")
   if (canShowTurnDetails) {
     ctx.AddDialog({
-      id: "turn-details",
+      id: TURN_DETAILS_DIALOG,
       title: "Reply usage",
       size: "normal",
+      onDismiss: () => {
+        openTurnDetails = null
+      },
       render: (view, props) => {
+        turnDetailsChanged.Version()
         const { rows = [], note, anchor } = props.data || {}
+        const live = openTurnDetails
+        const base = live ? live.base : null
+        const stream = base && !base.completed && base.sessionId ? liveStream.get(base.sessionId) : null
+        const snapshot = base ? turnUsageDetails(base, stream, getHideZeroCost()) : null
+        const displayedRows = snapshot ? snapshot.rows : rows
+        const displayedNote = snapshot ? snapshot.note : note
         return ui.frame({ direction: "col", w: "full", px: 16, py: 14, gap: 8, focusReturn: anchor }, [
-          ...detailRows(rows),
-          note ? ui.text(note, { ...CAPTION, wrap: true }) : null,
+          ...detailRows(displayedRows),
+          displayedNote ? ui.text(displayedNote, { ...CAPTION, wrap: true }) : null,
           ui.row({ w: "full", justify: "end", pt: 6 }, [
-            ui.button({ text: "Close", help: "Return to the reply.", onPress: view.Handler(() => Dialog.Close()) }),
+            ui.button({
+              text: "Close",
+              help: "Return to the reply.",
+              onPress: view.Handler(() => {
+                openTurnDetails = null
+                Dialog.Close()
+              }),
+            }),
           ]),
         ])
       },
@@ -4096,91 +4229,53 @@ module.exports = plugin.defineWindow((ctx) => {
       }
       if (!getShowFooter()) return null
 
-      let input = props.inputTokens || 0
-      let output = props.outputTokens || 0
-      let reasoning = props.reasoningTokens || 0
-      let cacheRead = props.cacheReadTokens || 0
-      let cacheWrite = props.cacheWriteTokens || 0
-      let cost = props.cost || 0
-      const steps = props.steps || 0
-      let baseTotal = input + output + reasoning + cacheRead + cacheWrite
-      let estOutput = 0
-      let estReasoning = 0
-      let isEstimated = false
+      const base = turnUsageBase(props)
+      const hideZero = getHideZeroCost()
+      const stream = !base.completed && base.sessionId ? liveStream.get(base.sessionId) : null
+      const details = turnUsageDetails(base, stream, hideZero)
+      if (!details) return null
 
-      if (!props.completed && props.sessionId) {
-        const st = liveStream.get(props.sessionId)
-        if (st) {
-          const msgId = props.messageId || ""
-          const endedMatches = Boolean(msgId && st.lastEnded && st.lastEnded.messageId && st.lastEnded.messageId === msgId)
-          if (baseTotal === 0 && endedMatches && st.lastEnded.total > 0) {
-            input = st.lastEnded.input
-            output = st.lastEnded.output
-            reasoning = st.lastEnded.reasoning
-            cacheRead = st.lastEnded.cacheRead
-            cacheWrite = st.lastEnded.cacheWrite
-            cost = st.lastEnded.cost
-            baseTotal = st.lastEnded.total
-          }
-          const activeMatches = !st.messageId || !msgId || st.messageId === msgId
-          if (st.active && activeMatches && (st.textChars > 0 || st.reasoningChars > 0)) {
-            estOutput = Math.ceil(st.textChars / 4)
-            estReasoning = Math.ceil(st.reasoningChars / 4)
-            isEstimated = estOutput > 0 || estReasoning > 0
-          }
-        }
+      const { cost, estOutput, estReasoning, streamingActive, isEstimated, cacheHit, displayLabel, totalLabel, rows, hoverRows, note } = details
+      const detailsKey = turnDetailsKey(base.sessionId, base.messageId)
+      const baseSig = [
+        base.completed ? 1 : 0,
+        base.input,
+        base.output,
+        base.reasoning,
+        base.cacheRead,
+        base.cacheWrite,
+        base.cost,
+        base.steps,
+        hideZero ? 1 : 0,
+        getNumberSep(),
+      ].join(":")
+      if (openTurnDetails && openTurnDetails.key === detailsKey && isTurnDetailsDialogOpen() && openTurnDetails.baseSig !== baseSig) {
+        openTurnDetails = { ...openTurnDetails, base, baseSig }
+        scheduleTurnDetailsRefresh()
       }
 
-      const displayTotal = baseTotal + estOutput + estReasoning
-      const stForCheck = !props.completed && props.sessionId ? liveStream.get(props.sessionId) : null
-      const streamingActive = Boolean(stForCheck?.active && stForCheck.messageId && stForCheck.messageId === props.messageId)
-      if (displayTotal === 0 && cost === 0 && !streamingActive) return null
-
-      const cacheHit = cacheHitPercent({ input, cacheRead, cacheWrite })
-      const hideZero = getHideZeroCost()
       const version = [
         props.messageId || "",
-        input,
-        output,
-        reasoning,
-        cacheRead,
-        cacheWrite,
+        base.input,
+        base.output,
+        base.reasoning,
+        base.cacheRead,
+        base.cacheWrite,
         estOutput,
         estReasoning,
         cost,
-        steps,
+        base.steps,
         isEstimated ? 1 : 0,
         streamingActive ? 1 : 0,
-        props.completed ? 1 : 0,
+        base.completed ? 1 : 0,
         hideZero ? 1 : 0,
         getNumberSep(),
       ].join(":")
 
-      const displayLabel = `${isEstimated ? "~" : ""}${compact(displayTotal)}`
-      const totalLabel = `${isEstimated ? "~" : ""}${exact(displayTotal)}`
-      const rows = [
-        ["Total tokens", totalLabel],
-        ["Uncached input", exact(input)],
-        ["Output", estOutput ? `~${exact(output + estOutput)}` : exact(output)],
-        ["Thinking", estReasoning ? `~${exact(reasoning + estReasoning)}` : exact(reasoning)],
-        ["Cache read", exact(cacheRead)],
-        ["Cache write", exact(cacheWrite)],
-        ...(cacheHit ? [["Prompt cache hit rate", cacheHit]] : []),
-        ["Reported cost", moneyExact(cost)],
-        ["Steps", exact(steps)],
-      ]
-      const hoverRows = [
-        rows[0],
-        ...(cacheHit ? [["Prompt cached", cacheHit]] : []),
-        ...(cost > 0 || !hideZero ? [["Reported cost", moneyExact(cost)]] : []),
-      ]
       const anchor = `reply-usage-details-${props.messageId || "active"}`
-      const note = isEstimated
-        ? "Values marked ~ are estimated while the model replies. Cost updates when the step ends."
-        : cacheHit ? CACHE_HIT_HELP : undefined
 
       return view.Memo("turn-total", version, () =>
-        ui.row({ key: "turn-total-row", w: "full", align: "center", gap: 6, wrap: true }, [
+        ui.row({ key: "turn-total-row", w: "full", align: "center", gap: 4, wrap: true }, [
           ui.row({ align: "center", gap: 4, help: `${totalLabel} tokens${cacheHit ? ` · ${cacheHit} cached` : ""}` }, [
             ui.text("Tokens", {
               key: "turn-total-prefix",
@@ -4217,10 +4312,39 @@ module.exports = plugin.defineWindow((ctx) => {
                 })
               : null,
           ]),
-          canShowTurnDetails ? detailsTooltip("reply-usage-hover", ui.button({
-            key: anchor, text: "Details", label: "Details: reply usage", size: "small", variant: "ghost-muted",
-            onPress: view.Handler(() => Dialog.Open("turn-details", { rows, note, anchor })),
-          }), "Reply usage", hoverRows, isEstimated ? "~ Live estimate" : "Press for the full breakdown.") : null,
+          canShowTurnDetails ? ui.row({ key: "turn-total-details", align: "center", gap: 0 }, [
+            ui.text("\u00b7", {
+              key: "turn-total-details-sep",
+              size: 11,
+              color: "text-weaker",
+              noWrap: true,
+            }),
+            detailsTooltip("reply-usage-hover", ui.box({
+              key: anchor,
+              role: "button",
+              label: "Details: reply usage",
+              focusable: true,
+              cursor: "pointer",
+              center: true,
+              px: 4,
+              py: 1,
+              radius: 4,
+              hover: "surface-2",
+              hoverGroup: true,
+              onPress: view.Handler(() => {
+                openTurnDetails = { key: detailsKey, base, baseSig }
+                Dialog.Open(TURN_DETAILS_DIALOG, { anchor })
+              }),
+            }, [
+              ui.text("Details", {
+                key: "turn-total-details-label",
+                size: 11,
+                color: "text-weaker",
+                hoverGroupColor: "text-base",
+                noWrap: true,
+              }),
+            ]), "Reply usage", hoverRows, isEstimated ? "~ Live estimate" : "Press for the full breakdown."),
+          ]) : null,
         ]),
       )
     },
