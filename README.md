@@ -140,10 +140,6 @@ DeepSeek and custom requests refuse redirects, require HTTPS for bearer tokens (
 }
 ```
 
-## How it was made
-
-**100% vibe-coded.** Token Tracker was built entirely with AI in OpenCode and is maintained by [@iamk4t](https://github.com/iamk4t).
-
 ## License
 
 The plugin and its generic icons are licensed under the [MIT License](LICENSE). Provider names identify integrations and do not imply endorsement.
